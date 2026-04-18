@@ -56,7 +56,7 @@
 
 本项目结构依据规范的工程实践要求，划分为各个专用子模块：
 
-`	ext
+```text
 github_export/
 ├── configs/                     # 配置控制模块（已脱敏）
 │   ├── data.yaml                # YOLO 数据集与类别管理
@@ -79,13 +79,13 @@ github_export/
 └── ui/                          # GUI 人机界面与应用程序展现层
     ├── main_ui.py               # 桌面端综合展示主入口 (PyQt5)
     └── app_v3.py                # Streamlit 实验与呈现架构逻辑
-`
+```
 
 ## 🚀 审计与快速体验说明
 
 *由于严格的脱敏与保密限制，当前无法实际加载图像模型流。以下为本地开发阅览与前端框架空跑流程：*
 
-`bash
+```bash
 ### 1. 环境准备 (推荐具有 CUDA 加速的运行环境)
 pip install -r requirements.txt
 
@@ -99,7 +99,7 @@ streamlit run ui/app_v3.py
    A. 查看模型架构与特征提取创新：阅读 src/model_vit.py
    B. 查看基于跨模态台账和几何对齐的数据准备：阅读 src/prepare_vit_dataset.py
    C. 查看系统论证的严密性和实验评估指标流：阅读 experiments/run_vit_ablation.py
-`
+```
 
 ## 📊 实验成果与量化对比 (Experimental Results)
 
