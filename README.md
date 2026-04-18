@@ -86,19 +86,19 @@ github_export/
 *由于严格的脱敏与保密限制，当前无法实际加载图像模型流。以下为本地开发阅览与前端框架空跑流程：*
 
 `bash
-# 1. 环境准备 (推荐具有 CUDA 加速的运行环境)
+### 1. 环境准备 (推荐具有 CUDA 加速的运行环境)
 pip install -r requirements.txt
 
-# 2. 桌面级展现框架 UI 预览体验 (无模型载入演示)
+### 2. 桌面级展现框架 UI 预览体验 (无模型载入演示)
 python ui/main_ui.py
 
-# 3. Web端应用程序 UI 预览体验
+### 3. Web端应用程序 UI 预览体验
 streamlit run ui/app_v3.py
 
-# 4. 核心技术管线快速阅读指引，推荐顺序：
-#   A. 查看模型架构与特征提取创新：阅读 src/model_vit.py
-#   B. 查看基于跨模态台账和几何对齐的数据准备：阅读 src/prepare_vit_dataset.py
-#   C. 查看系统论证的严密性和实验评估指标流：阅读 experiments/run_vit_ablation.py
+### 4. 核心技术管线快速阅读指引，推荐顺序：
+   A. 查看模型架构与特征提取创新：阅读 src/model_vit.py
+   B. 查看基于跨模态台账和几何对齐的数据准备：阅读 src/prepare_vit_dataset.py
+   C. 查看系统论证的严密性和实验评估指标流：阅读 experiments/run_vit_ablation.py
 `
 
 ## 📊 实验成果与量化对比 (Experimental Results)
