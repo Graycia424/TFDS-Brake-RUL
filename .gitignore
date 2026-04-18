@@ -1,0 +1,24 @@
+# 大文件、数据集和模型权重
+data/
+train/
+valid/
+vit_data/
+rois/
+*.pt
+*.pth
+
+# 日志输出和运行记录
+logs/
+runs/
+output/
+*.csv
+history_records.csv
+
+# 环境和临时缓存
+__pycache__/
+*.whl
+.vscode/
+
+# 其他忽略
+消融实验/
+.DS_Store

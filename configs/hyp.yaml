@@ -1,0 +1,9 @@
+# hyp.yaml — YOLOv8 数据增强配置
+mosaic: 1.0          # 启用 Mosaic 拼接
+mixup: 0.3           # 启用 MixUp 叠加
+copy_paste: 0.3      # 随机复制小目标
+fliplr: 0.5          # 水平翻转概率
+scale: 0.8           # 尺度变化范围
+degrees: 15.0        # 随机旋转角度
+translate: 0.2       # 平移幅度
+shear: 2.0           # 剪切角度
