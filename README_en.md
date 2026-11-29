@@ -36,10 +36,12 @@ After installing the dependencies, run `python -m unittest discover -s tests -v`
 
 ## Experimental Results
 
-| Task | Metric | Project result |
+| Task | Metric | Historical result |
 | --- | --- | --- |
 | YOLOv8n brake shoe and wear-mark detection | mAP@50 | ≥ 99.0% |
 | Relative thickness regression | MAE (unitless) | Full image 0.043060, brake shoe ROI 0.033234, approximately 22.8% lower MAE |
+
+The detection metric is reported in the [earlier project README](https://github.com/Graycia424/TFDS-Brake-RUL/blob/b2ea1f71be9072b5c5a84c0e7db06243e5238d55/README.md#L34-L40). The regression figures come from the [original comparison script's run notes](https://github.com/Graycia424/TFDS-Brake-RUL/blob/b2ea1f71be9072b5c5a84c0e7db06243e5238d55/experiments/ablation_yolo.py#L71-L76). MAE is computed on the normalized `remain_ratio` target. The public historical records do not specify evaluation sample counts or split details.
 
 Original TFDS images and annotations, vehicle maintenance records, and operational model weights are kept internal to the project. The online demo and interface screenshot use synthetic examples.
 

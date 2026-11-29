@@ -18,12 +18,15 @@ The grouping file has one row per recorded sample. Use `sample_key` and `vehicle
 ```bash
 python tools/train_vit.py
 python tools/train_vit_full.py
+python experiments/run_vit_ablation.py --head linear
 python experiments/run_data_ablation.py --strategy geometry_only --target actual_ratio
 python experiments/run_data_ablation.py --strategy fusion --ratio 0.4 --target actual_ratio
 python experiments/run_yolo_ablation.py --yolo weights/detector.pt --target actual_ratio
 ```
 
 ROI and full-image training use the same label CSV, group manifest and validation split. Data ablation selects the declared training label column. Geometry accepts `ratio_geometry` or the legacy `Auto_Calculated` rows. Ledger and fusion require `ratio_ledger` and `ratio_fusion`, respectively. Use a common independent reference column such as `actual_ratio` for validation and held-out comparison. Give each arm the same measured sample identities and initial seed when comparing label sources. Keep the manifest, label version, seed, configuration and checkpoint with each run. Use `--no-pretrained --epochs 1` for an offline synthetic training check.
+
+ViT head, loss, and freeze ablations consume the same group manifest and use its train and validation rows. The ablations preserve the chosen loss in the log and select checkpoints using the common validation MAE. Metrics and checkpoints are written to `logs/ablation_vit_grouped/` by default. Pass `--target actual_ratio` to train and validate on an independent relative thickness label when it is available.
 
 The evaluator uses the same held-out originals for the direct geometry baseline, ROI regression and full-image regression. It records one row per original and a reason per missing result. The summary includes each method's prediction coverage on the full test split, its MAE on labeled and evaluable samples, and paired MAE on the common samples for each comparison. The reference column represents a comparable relative scale. Calibration of geometric scores to measured millimeters uses a separate fit and an independent validation set.
 

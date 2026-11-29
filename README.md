@@ -36,10 +36,12 @@ python examples/synthetic_label_demo.py
 
 ## 实验结果
 
-| 任务 | 指标 | 项目实验结果 |
+| 任务 | 指标 | 历史实验记录 |
 | --- | --- | --- |
 | YOLOv8n 闸瓦与磨耗标线检测 | mAP@50 | ≥ 99.0% |
 | 相对厚度回归 | MAE（无量纲） | 全图 0.043060，闸瓦 ROI 0.033234，MAE 降低约 22.8% |
+
+检测指标见[旧版项目说明](https://github.com/Graycia424/TFDS-Brake-RUL/blob/b2ea1f71be9072b5c5a84c0e7db06243e5238d55/README.md#L34-L40)。回归结果见[原对照脚本的运行摘录](https://github.com/Graycia424/TFDS-Brake-RUL/blob/b2ea1f71be9072b5c5a84c0e7db06243e5238d55/experiments/ablation_yolo.py#L71-L76)，MAE 按归一化标签 `remain_ratio` 计算。现有公开历史记录未注明评估样本量和划分方式。
 
 真实 TFDS 图像及标注、车辆维保台账和业务模型权重仅供项目内部使用。在线 Demo 与界面截图使用合成样例。
 

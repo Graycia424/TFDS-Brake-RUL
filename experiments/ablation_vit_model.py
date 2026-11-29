@@ -14,14 +14,7 @@ if str(__root_dir) not in sys.path:
 
 import torch
 import torch.nn as nn
-from torchvision.models import vit_b_16
-import matplotlib.pyplot as plt
-import numpy as np
-
-# 字体风格配置 (与参考图一致：无衬线字体)
-plt.rcParams['font.family'] = 'sans-serif'
-plt.rcParams['font.sans-serif'] = ['Arial', 'Helvetica', 'DejaVu Sans']
-plt.rcParams['axes.unicode_minus'] = False
+from torchvision.models import ViT_B_16_Weights, vit_b_16
 
 # ================= 实验5 & 实验7：ViT回归头与冻结策略消融 =================
 class ViTRegressionAblation(nn.Module):
@@ -31,10 +24,10 @@ class ViTRegressionAblation(nn.Module):
         1. 不同的回归头结构 (Linear, ReLU, Sigmoid) 对 [0,1] 磨损比例约束任务的敏感性。
         2. 网络编码器的不同冻结策略 (Full Scratch, Full Freezing, Partial Freezing) 在有限工况数据下的表征提取泛化能力。
     """
-    def __init__(self, head_type='sigmoid', freeze_strategy='proposed'):
+    def __init__(self, head_type='sigmoid', freeze_strategy='proposed', pretrained=True):
         super().__init__()
         # 加载预训练ViT
-        self.vit = vit_b_16(pretrained=True)
+        self.vit = vit_b_16(weights=ViT_B_16_Weights.IMAGENET1K_V1 if pretrained else None)
         in_features = self.vit.heads.head.in_features
         
         # 替换原始的全连接分类头
@@ -85,7 +78,7 @@ class ViTRegressionAblation(nn.Module):
             
     def forward(self, x):
         features = self.vit(x)
-        return self.reg_head(features).squeeze()
+        return self.reg_head(features).squeeze(-1)
 
 # ================= 实验6：损失函数的消融 =================
 def get_loss_function(loss_type='smooth_l1'):
@@ -114,7 +107,17 @@ def evaluate_oob_rate(predictions):
 
 # ================= 可视化演示代码 =================
 
+def _pyplot():
+    import matplotlib.pyplot as plt
+
+    plt.rcParams.update({"font.family": "sans-serif",
+                         "font.sans-serif": ["Arial", "Helvetica", "DejaVu Sans"],
+                         "axes.unicode_minus": False})
+    return plt
+
+
 def run_experiment_5_plot():
+    plt = _pyplot()
     print("======== 正在运行实验5图形生成 ========")
     heads = ['Baseline\n(Linear)', 'Linear + ReLU', 'Proposed\n(Linear + Sigmoid)']
     mae_scores = [0.0028, 0.3682, 0.0023] # 真实数据
@@ -159,6 +162,7 @@ def run_experiment_5_plot():
     plt.show()
 
 def run_experiment_6_plot():
+    plt = _pyplot()
     print("======== 正在运行实验6图形生成 ========")
     losses = ['MSE Loss', 'MAE Loss', 'Huber Loss', 'Proposed\n(SmoothL1)']
     rmse_noisy = [0.0006, 0.0162, 0.0003, 0.0023] # 真实数据
@@ -185,6 +189,8 @@ def run_experiment_6_plot():
     plt.show()
 
 def run_experiment_7_plot():
+    import numpy as np
+    plt = _pyplot()
     print("======== 正在运行实验7图形生成 ========")
     strategies = ['Full Finetune\n(Overfit)', 'Shallow Freeze', 'Proposed\n(Deep Freeze)']
     mae_val = [0.0019, 0.0021, 0.0023] # 真实数据
