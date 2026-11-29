@@ -1,6 +1,7 @@
-train: ./data/train/images
-val: ./data/valid/images
-test: ./data/test/images
+# Ultralytics resolves these splits relative to this YAML in configs/.
+train: ../data/train/images
+val: ../data/valid/images
+test: ../data/test/images
 
 nc: 3
 names: ['brake_shoe', 'markline1', 'markline2']

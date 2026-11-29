@@ -17,11 +17,14 @@ STRATEGIES = {"geometry_only": "ratio_geometry", "ledger_only": "ratio_ledger", 
 
 class AblationDataset(RegressionDataset):
     def __init__(self, csv_file, strategy="fusion", hard_sample_ratio=None, *,
-                 rows=None, images=None, seed=42, transform=None, occlusion=None, mask_size=None):
+                 rows=None, images=None, seed=42, transform=None, occlusion=None, mask_size=None,
+                 train_draws=None):
         if strategy not in STRATEGIES:
             raise ValueError(f"Unknown label strategy: {strategy}")
         if hard_sample_ratio is not None and not 0 <= hard_sample_ratio <= 1:
             raise ValueError("Hard sample ratio must be in [0, 1]")
+        if train_draws is not None and (train_draws < 1 or hard_sample_ratio is None):
+            raise ValueError("--train-draws must be positive and requires --ratio")
         if rows is None:
             rows = load_labels(csv_file, required=())
         images = images if images is not None else Path(csv_file).parent / "images"
@@ -42,8 +45,9 @@ class AblationDataset(RegressionDataset):
                 raise ValueError("No difficult training samples have geometry labels; choose --ratio 0")
             if any(row.get("split", "train") != "train" for row in rows):
                 raise ValueError("Only training rows may be resampled")
-            hard_count = round(len(eligible) * hard_sample_ratio)
-            easy_count = len(eligible) - hard_count
+            budget = len(eligible) if train_draws is None else train_draws
+            hard_count = round(budget * hard_sample_ratio)
+            easy_count = budget - hard_count
             if (hard_count and not hard) or (easy_count and not easy):
                 raise ValueError("Cannot realize the requested training ratio with available label/image pairs")
             rng = random.Random(seed)
@@ -76,63 +80,20 @@ class AblationDataset(RegressionDataset):
         self.masked_draws = sum(sample.sample_key in masks for sample in samples)
         super().__init__(samples, transform, prepare=prepare if occlusion else None)
 
-def run_experiment_3_plot():
-    print("======== 正在运行实验3图形生成 ========")
-    strategies = ['Geometry Only', 'Ledger Only', 'Proposed\n(Fusion)']
-    mae_scores = [0.047, 0.084, 0.067]  # Historical illustrative values
-    
-    import matplotlib.pyplot as plt
 
-    plt.figure(figsize=(5.5, 4))
-    
-    plt.gca().set_axisbelow(True)
-    plt.grid(axis='y', linestyle='--', alpha=0.7, color='#D3D3D3')
-    
-    # 使用提供的Nature科研配色
-    bars = plt.bar(strategies, mae_scores, color=['#F8B94F', '#74A3D4', '#EC7B6B'], width=0.4)
-    plt.xticks(fontsize=11)
-    plt.yticks(fontsize=11)
-    plt.title('Illustrative Annotation-Strategy Values', fontsize=14, fontweight='bold')
-    plt.ylabel('MAE ↓', fontsize=13)
-    plt.ylim(0, 0.1) # 调整Y轴上限
-    
-    for bar in bars:
-        yval = bar.get_height()
-        plt.text(bar.get_x() + bar.get_width()/2, yval + 0.001, f'{yval:.3f}', ha='center', va='bottom', fontweight='bold', color='#4A4A4A')
-        
-    plt.tight_layout()
-    plt.savefig('experiment3_annotation_strategy.png', dpi=300)
-    plt.show()
+def run_experiment_3_plot(results=None, seed=42, ratio=0.0):
+    from tools.plot_ablations import DEFAULT_RESULTS, plot_data_strategy_bar
 
-def run_experiment_4_plot():
-    print("======== 正在运行实验4图形生成 ========")
-    ratios = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]
-    
-    # baseline在遇见困难样本时性能衰减很快 (保留原模拟对比衰减数据)
-    mae_baseline = [0.040, 0.055, 0.075, 0.100, 0.130, 0.165]
-    # 本文模型通过多源融合拥有较好抗衰减特性 (填入运行出的真实的 MAE 数据)
-    mae_proposed = [0.067, 0.059, 0.044, 0.050, 0.033, 0.100]
+    plot_data_strategy_bar(results or DEFAULT_RESULTS, seed, ratio, "experiment3_annotation_strategy.png")
 
-    import matplotlib.pyplot as plt
 
-    plt.figure(figsize=(6, 4))
-    # 使用提供的Nature科研配色
-    plt.plot(ratios, mae_baseline, marker='^', markersize=7, linestyle='--', linewidth=2, label='Baseline (Single Source)', color='#969696')
-    plt.plot(ratios, mae_proposed, marker='o', markersize=7, linestyle='-', linewidth=2, label='Proposed', color='#EC7B6B')
-    
-    plt.title('Illustrative Hard-Sample Curves', fontsize=14, fontweight='bold')
-    plt.xlabel('Hard Sample Ratio', fontsize=13)
-    plt.ylabel('MAE ↓', fontsize=13)
-    plt.xticks(ratios, fontsize=11)
-    plt.yticks(fontsize=11)
-    plt.legend(fontsize=11)
-    # 添加同款虚线网格
-    plt.grid(True, linestyle='--', alpha=0.7, color='#D3D3D3')
-    
-    plt.tight_layout()
-    plt.savefig('experiment4_hard_samples.png', dpi=300)
-    plt.show()
+def run_experiment_4_plot(results=None, seed=42):
+    from tools.plot_ablations import DEFAULT_RESULTS, plot_hard_ratio_line
 
-if __name__ == '__main__':
-    run_experiment_3_plot()
-    run_experiment_4_plot()
+    plot_hard_ratio_line(results or DEFAULT_RESULTS, seed, "experiment4_hard_samples.png")
+
+
+if __name__ == "__main__":
+    from tools.plot_ablations import main
+
+    main("experiment3_annotation_strategy.png", "experiment4_hard_samples.png")

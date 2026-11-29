@@ -41,7 +41,7 @@ python examples/synthetic_label_demo.py
 | YOLOv8n 闸瓦与磨耗标线检测 | mAP@50 | ≥ 99.0% |
 | 相对厚度回归（全图与闸瓦 ROI 输入对照） | MAE（无量纲） | 全图 0.043060，闸瓦 ROI 0.033234，MAE 降低约 22.8% |
 
-检测指标见[旧版项目说明](https://github.com/Graycia424/TFDS-Brake-RUL/blob/b2ea1f71be9072b5c5a84c0e7db06243e5238d55/README.md#L34-L40)。回归结果见[原对照脚本的运行摘录](https://github.com/Graycia424/TFDS-Brake-RUL/blob/b2ea1f71be9072b5c5a84c0e7db06243e5238d55/experiments/ablation_yolo.py#L71-L76)，MAE 按归一化标签 `remain_ratio` 计算。现有公开历史记录未注明评估样本量和划分方式。
+检测指标来自原项目 150 轮训练的[历史记录](https://github.com/Graycia424/TFDS-Brake-RUL/blob/b2ea1f71be9072b5c5a84c0e7db06243e5238d55/README.md#L34-L40)。回归 MAE 按归一化标签 `remain_ratio` 计算，数值见[原对照脚本的记录](https://github.com/Graycia424/TFDS-Brake-RUL/blob/b2ea1f71be9072b5c5a84c0e7db06243e5238d55/experiments/ablation_yolo.py#L71-L76)。[当时的评估脚本](https://github.com/Graycia424/TFDS-Brake-RUL/blob/b2ea1f71be9072b5c5a84c0e7db06243e5238d55/experiments/run_yolo_ablation.py#L100-L119)默认从标签 CSV 读取样本。公开记录未注明该次评估的样本量及车辆划分。后续补充的分组评估按车辆留出测试样本，在同一批样本上比较两种输入。
 
 据项目设计者的经验，相比只用几何标签训练，结合维保台账补标有助于改善相对厚度估计。要量化这项收益，需要用同一批闸瓦的独立实测厚度评估两种标注方案。
 
@@ -62,7 +62,7 @@ python examples/synthetic_label_demo.py
 
 ![原版 Streamlit 界面的合成样例运行截图](docs/assets/tfds-streamlit-synthetic-preview.jpg)
 
-*原版 Streamlit 界面的本地运行截图。检测框来自预置标注，图中的厚度、里程、天数和退化曲线均为模拟输出。*
+*早期 Streamlit 原型的合成演示截图，存档于[这个版本](https://github.com/Graycia424/TFDS-Brake-RUL/commit/0fdfe4f7e932a68fb07bfac46d2aa2580e6af412)。检测框来自预置标注，厚度、里程、天数和磨耗曲线均为模拟输出。下方命令启动当前版本。*
 
 ## 本地运行
 
@@ -71,6 +71,6 @@ pip install -r requirements.txt
 streamlit run ui/app_v3.py
 ```
 
-Streamlit 默认进入合成演示，可在侧边栏切换三种工况。现场推理及桌面原型（`python ui/main_ui.py`）使用授权检查点，路径见 [配置文件](configs/path_config.py)。
+Streamlit 默认进入合成演示，可在侧边栏切换三种工况。现场推理及桌面原型（`python ui/main_ui.py`）默认使用按分组验证损失选取的 `vit_roi_best.pth`。界面显示所选权重，也可手动切换到按全样本训练损失选取的早期演示权重 `vit_demo_best.pth`。授权权重路径见[配置文件](configs/path_config.py)。
 
 [分组训练与评估说明](docs/evaluation.md)包含样本清单、标签字段、共同测试样本上的 MAE、全测试清单的覆盖率和配对遮挡诊断命令。

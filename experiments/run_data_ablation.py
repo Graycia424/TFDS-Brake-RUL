@@ -2,7 +2,9 @@
 
 import argparse
 import csv
+import hashlib
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -19,6 +21,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--strategy", choices=STRATEGIES, default="fusion")
     parser.add_argument("--ratio", type=float, help="Fraction of difficult cases in training only")
+    parser.add_argument("--train-draws", type=int, help="Fixed number of training draws with --ratio")
     parser.add_argument("--target", default="actual_ratio", help="Common reference target for validation")
     parser.add_argument("--labels", type=Path, default=VIT_LABELS_CSV)
     parser.add_argument("--manifest", type=Path, default=VIT_LABELS_CSV.with_name("split_manifest.csv"))
@@ -36,6 +39,7 @@ def main():
         parser.error("--epochs must be positive")
 
     import torch
+    from filelock import FileLock, Timeout
     from torch.utils.data import DataLoader
 
     from src.model_vit import BrakeShoeLifeModel
@@ -48,7 +52,7 @@ def main():
         rows = partition(load_labels(args.labels, required=required), args.manifest)
         train_data = AblationDataset(args.labels, args.strategy, args.ratio, rows=rows["train"],
                                      images=args.images, seed=args.seed, transform=vit_transform(training=True, erase=args.occlusion is None),
-                                     occlusion=args.occlusion, mask_size=args.mask_size)
+                                     occlusion=args.occlusion, mask_size=args.mask_size, train_draws=args.train_draws)
         val_samples, val_omitted = labeled_images(rows["validation"], args.target,
                                                   lambda row: roi_image(row, args.images))
         print(f"train: {train_data.eligible_count}/{len(rows['train'])} usable, "
@@ -70,9 +74,15 @@ def main():
     if args.occlusion:
         name += f"_{args.occlusion}_{args.mask_size[0]}x{args.mask_size[1]}"
     checkpoint = args.output / f"{name}.pth"
+    validation_rows = sorted((sample.sample_key, sample.target) for sample in val_samples)
+    training_keys = sorted(sample.sample_key for sample in train_data.samples)
     metadata = {
         "strategy": args.strategy, "ratio": args.ratio, "seed": args.seed,
         "target": args.target, "labels": str(args.labels), "manifest": str(args.manifest),
+        "labels_sha256": hashlib.sha256(args.labels.read_bytes()).hexdigest(),
+        "manifest_sha256": hashlib.sha256(args.manifest.read_bytes()).hexdigest(),
+        "validation_sha256": hashlib.sha256(json.dumps(validation_rows).encode()).hexdigest(),
+        "training_keys_sha256": hashlib.sha256(json.dumps(training_keys).encode()).hexdigest(),
         "train_eligible": train_data.eligible_count, "train_drawn": len(train_data),
         "train_hard": sum(sample.hard for sample in train_data.samples),
         "train_omitted": train_data.omitted, "validation_eligible": len(val_samples),
@@ -80,23 +90,35 @@ def main():
         "checkpoint": str(checkpoint), "epochs": args.epochs, "pretrained": not args.no_pretrained,
         "occlusion": args.occlusion, "mask_size_px": args.mask_size, "masked_draws": train_data.masked_draws,
     }
-    best = float("inf")
-    with (args.output / f"{name}.csv").open("w", newline="", encoding="utf-8") as file:
-        writer = csv.writer(file)
-        writer.writerow(("epoch", "train_mae", "validation_mae"))
+    try:
+        guard = FileLock(args.output / f"{name}.lock").acquire(timeout=0)
+    except Timeout:
+        parser.error(f"Run {name} is already writing in {args.output}; choose a separate --output")
 
-        def report(epoch, train_mae, val_mae):
-            nonlocal best
-            writer.writerow((epoch, f"{train_mae:.6f}", f"{val_mae:.6f}"))
-            file.flush()
-            print(f"epoch {epoch}/{args.epochs}: validation MAE={val_mae:.6f}")
-            if val_mae < best:
-                best = val_mae
-                torch.save(model.state_dict(), checkpoint)
+    summary = args.output / f"{name}.json"
+    with guard:
+        summary.unlink(missing_ok=True)
+        best = float("inf")
+        with (args.output / f"{name}.csv").open("w", newline="", encoding="utf-8") as file:
+            writer = csv.writer(file)
+            writer.writerow(("epoch", "train_mae", "validation_mae"))
 
-        fit(model, train, val, optimizer, torch.nn.L1Loss(), device, args.epochs, report)
-    metadata["best_validation_mae"] = best
-    (args.output / f"{name}.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+            def report(epoch, train_mae, val_mae):
+                nonlocal best
+                if not math.isfinite(train_mae) or not math.isfinite(val_mae):
+                    raise ValueError(f"Nonfinite MAE at epoch {epoch}")
+                writer.writerow((epoch, f"{train_mae:.6f}", f"{val_mae:.6f}"))
+                file.flush()
+                print(f"epoch {epoch}/{args.epochs}: validation MAE={val_mae:.6f}")
+                if val_mae < best:
+                    best = val_mae
+                    torch.save(model.state_dict(), checkpoint)
+
+            fit(model, train, val, optimizer, torch.nn.L1Loss(), device, args.epochs, report)
+        metadata["best_validation_mae"] = best
+        temporary = summary.with_suffix(".json.tmp")
+        temporary.write_text(json.dumps(metadata, indent=2, allow_nan=False), encoding="utf-8")
+        temporary.replace(summary)
 
 
 if __name__ == "__main__":

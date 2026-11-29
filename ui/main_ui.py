@@ -20,12 +20,12 @@ import datetime
 from html import escape
 from PIL import Image
 
-from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
+from PyQt5.QtWidgets import (QApplication, QComboBox, QMainWindow, QWidget, QVBoxLayout,
                              QHBoxLayout, QLabel, QPushButton, QFileDialog,
                              QTextEdit, QFrame, QGridLayout)
 from PyQt5.QtGui import QPixmap, QImage, QFont, QTextCursor
 from PyQt5.QtCore import Qt
-from configs.path_config import get_latest_yolo_best, VIT_DEMO_BEST_PTH
+from configs.path_config import UI_VIT_CHECKPOINTS, get_latest_yolo_best
 from src.vit_inference import load_vit_checkpoint, vit_transform
 from src.tfds_detection import load_yolo_checkpoint, yolo_detections
 from src.wear_geometry import analyze_detections
@@ -54,24 +54,34 @@ class BrakeShoeMonitor(QMainWindow):
 
         self.current_image_path = None
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        self.yolo_model = None
+        self.vit_model = None
 
         self.init_ui()
         self.log_info("系统初始化完成。")
         
+        self.weight_selector.currentTextChanged.connect(self.load_models)
+        self.load_models(self.weight_selector.currentText())
+
+    def load_models(self, source):
+        checkpoint = UI_VIT_CHECKPOINTS[source]
         self.btn_detect.setEnabled(False)
+        self.vit_model = None
+        self.val_thickness.setText("--")
+        self.val_action.setText("--")
+        self.weight_file.setText(checkpoint.name)
         try:
-            detector_path = get_latest_yolo_best()
-            if not detector_path.is_file():
-                raise FileNotFoundError(f"找不到 YOLO 检查点：{detector_path}")
-            self.vit_model = load_vit_checkpoint(VIT_DEMO_BEST_PTH, self.device)
-            self.yolo_model = load_yolo_checkpoint(detector_path)
+            if self.yolo_model is None:
+                self.yolo_model = load_yolo_checkpoint(get_latest_yolo_best())
             self.vit_transforms = vit_transform()
+            self.vit_model = load_vit_checkpoint(checkpoint, self.device)
         except Exception as exc:
             self.val_status.setText("不可评估 · 模型加载失败")
             self.log_info(str(exc), color="#f85149")
         else:
             self.btn_detect.setEnabled(True)
-            self.log_info("YOLO 和 ViT 检查点已加载。")
+            self.val_status.setText("待评估" if self.current_image_path else "待机中")
+            self.log_info(f"已加载 ViT 检查点 · {source} · {checkpoint.name}")
 
     def init_ui(self):
         # ... (此处 UI 布局代码与上一版完全一致，为了节省篇幅略过冗余构建代码，直接看核心逻辑)
@@ -129,6 +139,12 @@ class BrakeShoeMonitor(QMainWindow):
         grid.addWidget(self.val_action, 5, 0)
 
         dash_layout.addWidget(dash_title)
+        self.weight_selector = QComboBox()
+        self.weight_selector.addItems(list(UI_VIT_CHECKPOINTS))
+        self.weight_file = QLabel()
+        dash_layout.addWidget(QLabel("ViT 回归权重"))
+        dash_layout.addWidget(self.weight_selector)
+        dash_layout.addWidget(self.weight_file)
         dash_layout.addLayout(grid)
         dash_layout.addStretch()
 
@@ -174,7 +190,7 @@ class BrakeShoeMonitor(QMainWindow):
         self.image_label.setPixmap(QPixmap.fromImage(qimg).scaled(self.image_label.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
     # ==================== 2. 端到端多模态双网络级联推理 ====================
     def run_detection(self):
-        if not hasattr(self, 'yolo_model') or not hasattr(self, 'vit_model'):
+        if self.yolo_model is None or self.vit_model is None:
             self.log_info("[ERROR] 模型未成功加载，无法执行推理！", color="#ff7b72")
             return
         if not self.current_image_path:

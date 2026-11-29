@@ -33,6 +33,11 @@ VIT_ROI_BEST_PTH = ROOT_DIR / "weights" / "vit_roi_best.pth"
 VIT_FULL_BEST_PTH = ROOT_DIR / "weights" / "vit_full_best.pth"
 VIT_DEMO_BEST_PTH = ROOT_DIR / "weights" / "vit_demo_best.pth"
 
+UI_VIT_CHECKPOINTS = {
+    "ROI 回归（按分组验证损失选优）": VIT_ROI_BEST_PTH,
+    "旧版演示（按全样本训练损失选优）": VIT_DEMO_BEST_PTH,
+}
+
 def get_latest_yolo_best() -> Path:
     """
     获取最新训练出的 YOLO best.pt 权重文件路径。

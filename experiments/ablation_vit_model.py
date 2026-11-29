@@ -154,7 +154,7 @@ def run_experiment_5_plot():
     for i, val in enumerate(oob_rates):
         ax2.text(i + 0.2, val + 0.1, f"{val}%", ha='center', va='bottom', color=color_oob, fontweight='bold')
 
-    plt.title('Effect of Regression Head on Accuracy and Constraints', fontsize=14, fontweight='bold')
+    plt.title('Regression heads · archived MAE and out-of-bound rates', fontsize=14, fontweight='bold')
     plt.xticks(range(len(heads)), heads, fontsize=11)
     
     fig.tight_layout()
@@ -174,7 +174,7 @@ def run_experiment_6_plot():
     
     # 使用提供的Nature科研配色
     bars = plt.bar(losses, rmse_noisy, color=['#F8B94F', '#A7D398', '#49BAC8', '#EC7B6B'], width=0.45)
-    plt.title('Robustness of Loss Functions\nto Noisy Samples (RMSE)', fontsize=14, fontweight='bold')
+    plt.title('Loss functions · archived noisy-sample RMSE', fontsize=14, fontweight='bold')
     plt.ylabel('RMSE ↓', fontsize=13)
     plt.xticks(fontsize=11)
     plt.yticks(fontsize=11)
@@ -192,7 +192,7 @@ def run_experiment_7_plot():
     import numpy as np
     plt = _pyplot()
     print("======== 正在运行实验7图形生成 ========")
-    strategies = ['Full Finetune\n(Overfit)', 'Shallow Freeze', 'Proposed\n(Deep Freeze)']
+    strategies = ['Full fine-tuning', 'Shallow freeze', 'Deep freeze']
     mae_val = [0.0019, 0.0021, 0.0023] # 真实数据
     mae_train = [0.0005, 0.0010, 0.0015] # 模拟配合显示过拟合趋势
 
@@ -205,11 +205,11 @@ def run_experiment_7_plot():
     ax.yaxis.grid(True, linestyle='--', alpha=0.7, color='#D3D3D3')
     
     # 使用提供的Nature科研配色
-    rects1 = ax.bar(x - width/2, mae_train, width, label='Train MAE', color='#969696')
-    rects2 = ax.bar(x + width/2, mae_val, width, label='Validation MAE ↓', color='#74A3D4')
+    rects1 = ax.bar(x - width/2, mae_train, width, label='Simulated training MAE', color='#969696', hatch='//')
+    rects2 = ax.bar(x + width/2, mae_val, width, label='Archived validation MAE', color='#74A3D4')
 
     ax.set_ylabel('MAE', fontsize=13)
-    ax.set_title('Effect of Encoder Freeze Strategy\non Small Sample Overfitting', fontsize=14, fontweight='bold')
+    ax.set_title('Encoder freezing strategies · historical illustration', fontsize=14, fontweight='bold')
     ax.set_xticks(x)
     ax.set_xticklabels(strategies, fontsize=11)
     ax.tick_params(axis='y', labelsize=11)

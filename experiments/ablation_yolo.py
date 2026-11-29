@@ -1,26 +1,19 @@
-"""
-项目名称 (Project): TFDS 列车闸瓦智能监测与寿命预测系统 (Railway Brake Shoe Intelligent Monitoring & RUL Prediction System)
-模块 (Module): ablation_yolo.py
-描述 (Description): YOLO 阶段前处理与检测相关的消融实验配置。
-"""
+"""Detector preprocessing and augmentation comparisons."""
+
+import argparse
+import csv
+import math
 import sys
 from pathlib import Path
-__current_dir = Path(__file__).resolve().parent
-__root_dir = __current_dir.parent
-if str(__root_dir) not in sys.path:
-    sys.path.append(str(__root_dir))
-    sys.path.append(str(__root_dir / "src"))
-    sys.path.append(str(__root_dir / "configs"))
-import matplotlib.pyplot as plt
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.tfds_detection import yolo_detections
 from src.wear_geometry import analyze_detections
+from tools.train import AUGMENTATIONS, AUGMENTATION_RUNS, augmentation_settings, train_robust_yolo
 
-# 字体风格配置 (与参考图一致：无衬线字体，加粗标题)
-plt.rcParams['font.family'] = 'sans-serif'
-plt.rcParams['font.sans-serif'] = ['Arial', 'Helvetica', 'DejaVu Sans']
-plt.rcParams['axes.unicode_minus'] = False
-# ================= 实验1：有无YOLOv8前处理的对比 =================
+
 def get_vit_input_image(image_path, yolo_model=None, use_roi_crop=True):
     """Return a full image or a validated brake shoe crop in BGR."""
     import cv2
@@ -38,84 +31,95 @@ def get_vit_input_image(image_path, yolo_model=None, use_roi_crop=True):
     return image[y1:y2, x1:x2]
 
 
-# ================= 实验2：数据增强策略的消融 =================
-def train_yolo_ablation(experiment_type='all'):
-    """
-    YOLOv8数据增强消融实验训练配置
-    """
-    # 基础配置
-    train_args = {
-        'data': 'data.yaml',
-        'epochs': 100,
-        'imgsz': 640,
-    }
-    if experiment_type == 'no_spatial':
-        # 去掉空间形态扰动（无旋转/平移）
-        train_args.update({'degrees': 0.0, 'translate': 0.0, 'scale': 0.0})
-    elif experiment_type == 'no_mix':
-        # 去掉图像内容混淆（无mosaic/mixup）
-        train_args.update({'mosaic': 0.0, 'mixup': 0.0})
-    elif experiment_type == 'all':
-        # 本文方案：两者都有 (使用默认的增强参数或自定义的高参数)
-        train_args.update({'mosaic': 1.0, 'mixup': 0.2, 'degrees': 10.0, 'translate': 0.1})
-    # 测试演示用，注释掉实际训练代码以免直接执行耗费时间
-    print(f"YOLOv8 {experiment_type} 示例训练配置: {train_args}")
-# ================= 可视化演示代码 =================
-def run_experiment_1_plot():
-    print("======== 正在运行实验1图形生成 ========")
-    # 使用 run_yolo_ablation.py (exp1) 真实运行得出的 MAE 数据
-    schemes = ['Scheme A\n(No ROI)', 'Scheme B\n(Proposed: YOLO Crop)']
-    mae_scores = [0.043, 0.033]  # 真实数据: Full=0.043060, ROI=0.033234
-    # 稍微拉宽一点画板并增加上方留白解决标题遮挡
-    fig, ax = plt.subplots(figsize=(4, 4.2))
-    # 手动指定柱子的X轴横坐标，把间距缩小（默认是0和1），让左边柱子右移靠拢
-    x_positions = [0.3, 0.7]
-    # 让网格线在柱子下方
-    ax.set_axisbelow(True)
-    ax.grid(axis='y', linestyle='--', alpha=0.7, color='#D3D3D3')
-    # 使用提供的Nature科研配色，并调细柱子
-    bars = ax.bar(x_positions, mae_scores, color=['#74A3D4', '#EC7B6B'], width=0.25)
-    ax.set_xticks(x_positions)
-    ax.set_xticklabels(schemes, fontsize=11)
-    ax.tick_params(axis='y', labelsize=11)
-    ax.set_xlim(0, 1) # 固定横轴范围，保持两边留白一致
-    ax.set_ylim(0.02, 0.05) # 调整Y轴范围，让柱子不要顶到满
-    # 调整标题位置参数 pad 解决遮挡问题
-    ax.set_title('Impact of YOLOv8 Preprocessing\non Prediction Accuracy', fontsize=14, fontweight='bold', pad=15)
-    ax.set_ylabel('MAE ↓', fontsize=13)
-    # 在柱子上加上文本
-    for bar in bars:
-        yval = bar.get_height()
-        ax.text(bar.get_x() + bar.get_width()/2, yval + 0.0005, f'{yval:.3f}', ha='center', va='bottom', fontweight='bold', color='#4A4A4A')
-    fig.tight_layout()
-    plt.savefig('experiment1_yolo_preprocessing.png', dpi=300)
-    plt.show()
-def run_experiment_2_plot():
-    print("======== 正在运行实验2图形生成 ========")
-    strategies = ['No Spatial\nPerturbation', 'No Content\nMix', 'Proposed\n(Both)']
-    map50_scores = [0.91, 0.93, 0.98]  # mAP越高越好
-    # 手动指定柱子的X轴横坐标，把整体往中间收拢挤紧
-    x_positions = [0.2, 0.5, 0.8]
-    fig, ax = plt.subplots(figsize=(4.5, 4.2)) # 稍微加长点画板留出标题空间
-    ax.set_axisbelow(True)
-    ax.grid(axis='y', linestyle='--', alpha=0.7, color='#D3D3D3')
-    # 使用提供的Nature科研配色
-    bars = ax.bar(x_positions, map50_scores, color=['#A7D398', '#49BAC8', '#EC7B6B'], width=0.2)
-    ax.set_xticks(x_positions)
-    ax.set_xticklabels(strategies, fontsize=11)
-    ax.tick_params(axis='y', labelsize=11)
-    ax.set_xlim(0, 1)
-    ax.set_ylim(0.85, 1.02)
-    # 使用 pad 脱开距离
-    ax.set_title('Impact of Data Augmentation\non YOLOv8 Performance', fontsize=14, fontweight='bold', pad=15)
-    ax.set_ylabel('mAP@50 ↑', fontsize=13)
-    for bar in bars:
-        yval = bar.get_height()
-        ax.text(bar.get_x() + bar.get_width()/2, yval + 0.002, f'{yval:.3f}', ha='center', va='bottom', fontweight='bold', color='#4A4A4A')
-    fig.tight_layout()
-    plt.savefig('experiment2_augmentation.png', dpi=300)
-    plt.show()
-if __name__ == '__main__':
-    run_experiment_1_plot()
-    run_experiment_2_plot()
+def train_yolo_ablation(experiment_type="all", *, epochs=100, project=AUGMENTATION_RUNS, **kwargs):
+    """Train one arm, changing only the selected group of augmentations."""
+    return train_robust_yolo(augmentation=experiment_type, name=experiment_type,
+                             epochs=epochs, project=project, **kwargs)
 
+
+def run_experiment_1_plot():
+    """Plot the original project's recorded full-image and ROI regression MAE."""
+    import matplotlib.pyplot as plt
+
+    fig, ax = plt.subplots(figsize=(5, 4))
+    bars = ax.bar(["Full image", "Brake shoe ROI"], [0.043060, 0.033234],
+                  color=["#74A3D4", "#EC7B6B"])
+    ax.bar_label(bars, fmt="%.6f", padding=3)
+    ax.set(ylabel="MAE (unitless)", ylim=(0, 0.05), title="Historical full-image and ROI results")
+    fig.tight_layout()
+    fig.savefig("experiment1_yolo_preprocessing.png", dpi=200)
+    plt.close(fig)
+
+
+def augmentation_scores(run_dirs):
+    """Read validation mAP@50 at the last epoch recorded by all three comparable runs."""
+    import yaml
+
+    if len(run_dirs) != len(AUGMENTATIONS):
+        raise ValueError("Supply a run directory for no_spatial, no_mix and all, in that order")
+    scores = []
+    reference = None
+    for variant, directory in zip(AUGMENTATIONS, run_dirs):
+        directory = Path(directory)
+        with (directory / "args.yaml").open(encoding="utf-8") as file:
+            config = yaml.safe_load(file)
+        if not isinstance(config, dict) or not {"model", "data", "epochs", "seed", "imgsz", "batch"} <= config.keys():
+            raise ValueError(f"{directory}/args.yaml: missing detector training settings")
+        settings = augmentation_settings(variant)
+        if any(config.get(key) != value for key, value in settings.items()):
+            raise ValueError(f"{directory}: training settings do not match the {variant} arm")
+        ignored = {"project", "name", "save_dir", *settings}
+        controls = {key: value for key, value in config.items() if key not in ignored}
+        if reference is not None and controls != reference:
+            differing = sorted(key for key in controls.keys() | reference.keys()
+                               if controls.get(key) != reference.get(key))
+            raise ValueError(f"{directory}: training settings differ: {', '.join(differing)}")
+        reference = controls
+        with (directory / "results.csv").open(newline="", encoding="utf-8-sig") as file:
+            reader = csv.DictReader(file)
+            reader.fieldnames = [key.strip() for key in reader.fieldnames or ()]
+            if not {"epoch", "metrics/mAP50(B)"} <= set(reader.fieldnames):
+                raise ValueError(f"{directory}/results.csv: missing epoch or metrics/mAP50(B)")
+            epochs = {}
+            for row in reader:
+                epoch, score = int(row["epoch"]), float(row["metrics/mAP50(B)"])
+                if epoch in epochs or not math.isfinite(score) or not 0 <= score <= 1:
+                    raise ValueError(f"{directory}/results.csv: invalid metric or duplicate epoch {epoch}")
+                epochs[epoch] = score
+        scores.append(epochs)
+    common = set(scores[0]).intersection(*scores[1:])
+    if not common:
+        raise ValueError("No validation epoch recorded in all three runs")
+    epoch = max(common)
+    return epoch, [arm[epoch] for arm in scores]
+
+
+def run_experiment_2_plot(run_dirs=None):
+    import matplotlib.pyplot as plt
+
+    if run_dirs is None:
+        run_dirs = [AUGMENTATION_RUNS / variant for variant in AUGMENTATIONS]
+    epoch, values = augmentation_scores(run_dirs)
+    fig, ax = plt.subplots(figsize=(6, 4))
+    bars = ax.bar(["No spatial jitter", "No Mosaic/MixUp", "All augmentations"], values,
+                  color=["#A7D398", "#49BAC8", "#EC7B6B"])
+    ax.bar_label(bars, fmt="%.3f", padding=3)
+    ax.set(ylabel="Validation mAP@50", ylim=(0, 1.08), title=f"Detector augmentation at epoch {epoch}")
+    fig.tight_layout()
+    fig.savefig("experiment2_augmentation.png", dpi=200)
+    plt.close(fig)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--plot", choices=("roi", "augmentation", "both"), default="both")
+    parser.add_argument("--augmentation-runs", nargs=3, type=Path,
+                        metavar=("NO_SPATIAL_DIR", "NO_MIX_DIR", "ALL_DIR"))
+    args = parser.parse_args()
+    if args.plot in ("roi", "both"):
+        run_experiment_1_plot()
+    if args.plot in ("augmentation", "both"):
+        try:
+            run_experiment_2_plot(args.augmentation_runs)
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))

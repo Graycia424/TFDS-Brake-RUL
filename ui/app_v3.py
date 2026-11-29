@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from configs.path_config import VIT_DEMO_BEST_PTH, get_latest_yolo_best
+from configs.path_config import UI_VIT_CHECKPOINTS, get_latest_yolo_best
 from examples.synthetic_label_demo import CASES
 from src.vit_inference import load_vit_checkpoint, vit_transform
 from src.tfds_detection import load_yolo_checkpoint, yolo_detections
@@ -98,6 +98,9 @@ def demo():
 
 def inference():
     st.caption("上传图像后显示定位结果和无量纲模型输出。毫米厚度与寿命换算需经实测标定。")
+    source = st.sidebar.selectbox("ViT 回归权重", list(UI_VIT_CHECKPOINTS), key="regression_weights")
+    checkpoint = UI_VIT_CHECKPOINTS[source]
+    st.sidebar.caption(f"检查点文件 · `{checkpoint.name}`")
     confidence = st.sidebar.slider("YOLO 检测置信度", 0.1, 0.9, 0.45, 0.05)
     uploaded = st.sidebar.file_uploader("上传现场图像", type=["jpg", "jpeg", "png"])
     if uploaded is None:
@@ -119,7 +122,6 @@ def inference():
     result = analyze_detections(boxes, image.size)
     if not show_geometry(image, result):
         return
-    checkpoint = VIT_DEMO_BEST_PTH
     try:
         import torch
 
@@ -134,9 +136,10 @@ def inference():
         return
     st.metric("ViT 相对厚度输出（无量纲）", f"{score:.4f}")
     history = st.session_state.setdefault("score_history", {})
-    history[(uploaded.file_id, confidence)] = {
+    history[(uploaded.file_id, confidence, checkpoint)] = {
         "timestamp": datetime.datetime.now().isoformat(timespec="seconds"),
         "filename": uploaded.name, "confidence": confidence, "model_score": score,
+        "vit_weights": checkpoint.name, "vit_source": source,
         "geometry_score": result.score, "status": result.status,
     }
 

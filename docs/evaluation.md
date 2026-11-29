@@ -2,6 +2,19 @@
 
 Run the commands below from the repository root. The [synthetic demo](../examples/synthetic_label_demo.py) and [regression checks](../tests/test_synthetic_pipeline.py) can run without private images or model weights. The commands that take labels, images and checkpoints use the corresponding locally authorized files.
 
+## Detector training and augmentation
+
+The bundled `configs/data.yaml` points to `data/{train,valid,test}/images` at the project root. Place the corresponding YOLO annotations in each split's `labels` directory. Run `python tools/train.py` for the main detector. To compare augmentations, run each arm with the same dataset, initial model, seed, and training budget.
+
+```bash
+python experiments/run_yolo_ablation.py --task exp2 --augmentation no_spatial
+python experiments/run_yolo_ablation.py --task exp2 --augmentation no_mix
+python experiments/run_yolo_ablation.py --task exp2 --augmentation all
+python experiments/ablation_yolo.py --plot augmentation
+```
+
+The figure `experiment2_augmentation.png` uses validation mAP@50 from the last epoch present in all three run logs. For repeated runs, pass the three exact run directories to `--augmentation-runs` in the order shown above. To exercise the training path offline with a synthetic YOLO dataset, pass the same `--data /path/to/configs/data.yaml --model yolov8n.yaml --epochs 1 --imgsz 64 --batch 2 --workers 0 --device cpu` to each training command.
+
 ## Sample identity and split
 
 ```bash
@@ -30,6 +43,20 @@ ViT head, loss, and freeze ablations consume the same group manifest and use its
 
 The evaluator uses the same held-out originals for the direct geometry baseline, ROI regression and full-image regression. It records one row per original and a reason per missing result. The summary includes each method's prediction coverage on the full test split, its MAE on labeled and evaluable samples, and paired MAE on the common samples for each comparison. The reference column represents a comparable relative scale. Calibration of geometric scores to measured millimeters uses a separate fit and an independent validation set.
 
+## Plotting label-source comparisons
+
+Use the same eligible training images and draw count to isolate the effect of changing the label source. Here the three source comparisons use clear cases only. A fourth run varies the fraction of difficult cases while keeping the fusion strategy and draw count fixed. The example uses 64 draws per epoch. Choose a suitable budget for the data and save separate experiment families in separate output directories.
+
+```bash
+python experiments/run_data_ablation.py --strategy geometry_only --ratio 0 --train-draws 64 --output logs/label_comparison
+python experiments/run_data_ablation.py --strategy ledger_only --ratio 0 --train-draws 64 --output logs/label_comparison
+python experiments/run_data_ablation.py --strategy fusion --ratio 0 --train-draws 64 --output logs/label_comparison
+python experiments/run_data_ablation.py --strategy fusion --ratio 0.5 --train-draws 64 --output logs/label_comparison
+python tools/plot_ablations.py --results logs/label_comparison --plot both --output-dir logs/label_comparison/figures
+```
+
+The two figures read the completed runs' best validation MAE. The source comparison checks the sampled training identities, validation identities and targets, split, and training settings. The sample-mix plot allows the training identities to vary with the requested fraction. Older summaries without this information require a new run. A legacy entry point, `experiments/ablation_dataset.py`, uses the same plotting code. The historical freezing-strategy illustration labels its simulated training series. The grouped ViT ablation runner writes measured validation metrics to CSV.
+
 ## Paired occlusion diagnostic
 
 ```bash
@@ -39,3 +66,7 @@ python experiments/run_occlusion.py --checkpoint weights/vit_roi_best.pth --mask
 This compares each fixed ROI with two copies that have the same mask size, position along the vertical axis and fill color. One masks the mark and the other masks a non-overlapping control region. Choose a mask size that covers the visible mark in the intended protocol. The CSV records signed prediction changes, mask coordinates and failure reasons. The summary averages the difference in absolute prediction change by group. Natural-occlusion error and remaining-life evaluation require measured project data.
 
 For a training comparison, run the same data-ablation configuration twice with `--occlusion mark --mask-size 8 20` and `--occlusion control --mask-size 8 20`. Both arms use the same seed, sample draws and targets. Only ROI crops with the recorded mark center and crop coordinates receive the controlled mask. The run metadata records the number of masked draws.
+
+## Cleaning local outputs
+
+`python tools/clear.py` previews the existing project-root directories `labels/`, `runs/` and `vit_data/`, plus individual `*.cache` files. Review that list before using `--apply` to delete the listed outputs, which can include trained detector checkpoints.

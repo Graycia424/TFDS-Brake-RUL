@@ -41,7 +41,7 @@ After installing the dependencies, run `python -m unittest discover -s tests -v`
 | YOLOv8n brake shoe and wear-mark detection | mAP@50 | ≥ 99.0% |
 | Relative thickness regression with full-image and brake shoe ROI inputs | MAE (unitless) | Full image 0.043060, brake shoe ROI 0.033234, approximately 22.8% lower MAE |
 
-The detection metric is reported in the [earlier project README](https://github.com/Graycia424/TFDS-Brake-RUL/blob/b2ea1f71be9072b5c5a84c0e7db06243e5238d55/README.md#L34-L40). The regression figures come from the [original comparison script's run notes](https://github.com/Graycia424/TFDS-Brake-RUL/blob/b2ea1f71be9072b5c5a84c0e7db06243e5238d55/experiments/ablation_yolo.py#L71-L76). MAE is computed on the normalized `remain_ratio` target. The public historical records do not specify evaluation sample counts or split details.
+The [original project README](https://github.com/Graycia424/TFDS-Brake-RUL/blob/b2ea1f71be9072b5c5a84c0e7db06243e5238d55/README.md#L34-L40) reports the detection result after 150 epochs. The [original regression comparison](https://github.com/Graycia424/TFDS-Brake-RUL/blob/b2ea1f71be9072b5c5a84c0e7db06243e5238d55/experiments/ablation_yolo.py#L71-L76) reports MAE on the normalized `remain_ratio` target. The [evaluation script at the time](https://github.com/Graycia424/TFDS-Brake-RUL/blob/b2ea1f71be9072b5c5a84c0e7db06243e5238d55/experiments/run_yolo_ablation.py#L100-L119) read samples from the label CSV by default. The sample count and vehicle split for that run are undocumented. The grouped evaluation added later holds out vehicles and compares both inputs on common test samples.
 
 In the project designer’s experience, supplementing geometric labels with maintenance records can improve relative thickness estimates over training with geometric labels alone. Quantifying that gain requires evaluating both labeling strategies against independent thickness measurements from the same brake shoes.
 
@@ -62,7 +62,7 @@ Original TFDS images and annotations, vehicle maintenance records, and operation
 
 ![Original Streamlit interface running a synthetic example](docs/assets/tfds-streamlit-synthetic-preview.jpg)
 
-*Screenshot of the original Streamlit interface running locally. Detection boxes use preset annotations. The displayed thickness, distance, days, and degradation curve are simulated outputs.*
+*Synthetic demonstration of the early Streamlit prototype, archived in [this revision](https://github.com/Graycia424/TFDS-Brake-RUL/commit/0fdfe4f7e932a68fb07bfac46d2aa2580e6af412). The boxes use preset annotations. Thickness, distance, days, and the wear curve are simulated. The commands below start the current interface.*
 
 ## Run Locally
 
@@ -71,6 +71,6 @@ pip install -r requirements.txt
 streamlit run ui/app_v3.py
 ```
 
-Streamlit opens in synthetic demo mode. Switch among the three cases in the sidebar. Field-image inference and the desktop prototype (`python ui/main_ui.py`) use authorized checkpoints configured in [path_config.py](configs/path_config.py).
+Streamlit opens in synthetic demo mode. Switch among the three cases in the sidebar. Field-image inference and the desktop prototype (`python ui/main_ui.py`) default to `vit_roi_best.pth`, selected by grouped validation loss. Both interfaces display the selected checkpoint and let you explicitly select the early demo checkpoint, `vit_demo_best.pth`, selected by training loss on all labeled samples. See [checkpoint paths](configs/path_config.py).
 
 The [training and evaluation guide](docs/evaluation.md) covers split manifests, label fields, MAE on common test samples, coverage over the full test split, and the paired occlusion diagnostic.

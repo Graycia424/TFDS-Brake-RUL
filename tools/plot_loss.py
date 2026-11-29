@@ -1,54 +1,49 @@
-"""
-项目名称 (Project): TFDS 列车闸瓦智能监测与寿命预测系统 (Railway Brake Shoe Intelligent Monitoring & RUL Prediction System)
-模块 (Module): plot_loss.py
-描述 (Description): 离线损失函数对比图与拟合曲线可视化脚本。
-"""
+"""Plot the most recent Smooth L1 training log for each image input."""
 
+import csv
 import sys
 from pathlib import Path
 
-__current_dir = Path(__file__).resolve().parent
-__root_dir = __current_dir.parent
-if str(__root_dir) not in sys.path:
-    sys.path.append(str(__root_dir))
-    sys.path.append(str(__root_dir / "src"))
-    sys.path.append(str(__root_dir / "configs"))
-import pandas as pd
-import matplotlib.pyplot as plt
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import os
+from configs.path_config import LOGS_DIR
 
-def plot_training_loss():
-    roi_log = 'logs/train_vit_metrics.csv'
-    full_log = 'logs/train_vit_full_metrics.csv'
-    
-    plt.figure(figsize=(10, 6))
-    
-    if os.path.exists(roi_log):
-        df_roi = pd.read_csv(roi_log)
-        plt.plot(df_roi['epoch'], df_roi['train_loss'], label='Proposed Method (ROI): Train Loss', color='#FF4500', linestyle='-')
-        plt.plot(df_roi['epoch'], df_roi['val_loss'], label='Proposed Method (ROI): Val Loss', color='#FF4500', linestyle='--')
-        
-    if os.path.exists(full_log):
-        df_full = pd.read_csv(full_log)
-        plt.plot(df_full['epoch'], df_full['train_loss'], label='Baseline Method (Full): Train Loss', color='blue', linestyle='-')
-        plt.plot(df_full['epoch'], df_full['val_loss'], label='Baseline Method (Full): Val Loss', color='blue', linestyle='--')
-        
-    plt.title('Training Loss Decay: ROI vs Full Image', fontsize=14)
-    plt.xlabel('Epoch', fontsize=12)
-    plt.ylabel('MAE Loss', fontsize=12)
-    
-    # 标记出整个网络学习率衰减以及深层全参解冻(Fine-tune)的节点
-    plt.axvline(x=10, color='gray', linestyle=':', label='Unfreeze Backbone (Fine-tune)')
-    
-    plt.legend(fontsize=11)
-    plt.grid(True, linestyle=':', alpha=0.8)
-    plt.tight_layout()
-    
-    save_path = 'training_loss_comparison.png'
-    plt.savefig(save_path, dpi=300)
-    print(f"✅ 包含原始抖动数据的损失函数对照折线图已导出，请查看: {save_path}")
-    plt.show()
 
-if __name__ == '__main__':
-    plot_training_loss()
+def plot_training_loss(log_dir=LOGS_DIR, output="training_loss_comparison.png"):
+    import matplotlib.pyplot as plt
+
+    runs = {}
+    for variant, filename in (("ROI", "train_vit_metrics.csv"), ("Full image", "train_vit_full_metrics.csv")):
+        path = Path(log_dir) / filename
+        if path.is_file():
+            with path.open(encoding="utf-8-sig", newline="") as file:
+                rows = list(csv.DictReader(file))
+            # The trainer appends epochs and restarts at 1 for each new run.
+            starts = [i for i, row in enumerate(rows) if int(row["epoch"]) == 1]
+            if rows:
+                runs[variant] = rows[starts[-1]:] if starts else rows
+    if not runs:
+        raise ValueError(f"No training loss rows in {log_dir}; run tools/train_vit.py or tools/train_vit_full.py first")
+
+    fig, ax = plt.subplots(figsize=(8, 4.5))
+    for variant, rows in runs.items():
+        epochs = [int(row["epoch"]) for row in rows]
+        (train,) = ax.plot(epochs, [float(row["train_loss"]) for row in rows], label=f"{variant} · training")
+        ax.plot(epochs, [float(row["val_loss"]) for row in rows], "--", color=train.get_color(),
+                label=f"{variant} · validation")
+    ax.set_title("Smooth L1 loss · latest run per input")
+    ax.set_xlabel("Epoch")
+    ax.set_ylabel("Smooth L1 loss")
+    ax.legend()
+    fig.tight_layout()
+    fig.savefig(output, dpi=180)
+    plt.close(fig)
+    print(f"Saved {output}")
+
+
+if __name__ == "__main__":
+    try:
+        plot_training_loss()
+    except (KeyError, OSError, ValueError) as error:
+        raise SystemExit(str(error))

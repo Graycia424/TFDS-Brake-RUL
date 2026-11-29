@@ -1,71 +1,134 @@
-"""
-项目名称 (Project): TFDS 列车闸瓦智能监测与寿命预测系统 (Railway Brake Shoe Intelligent Monitoring & RUL Prediction System)
-模块 (Module): plot_ablations.py
-描述 (Description): 消融实验结果的可视化图表绘制脚本。
-"""
+"""Plot validation MAE from the JSON summaries produced by run_data_ablation.py."""
+
+import argparse
+import json
+import math
 import sys
 from pathlib import Path
 
-__current_dir = Path(__file__).resolve().parent
-__root_dir = __current_dir.parent
-if str(__root_dir) not in sys.path:
-    sys.path.append(str(__root_dir))
-    sys.path.append(str(__root_dir / "src"))
-    sys.path.append(str(__root_dir / "configs"))
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import matplotlib.pyplot as plt
-import numpy as np
+from configs.path_config import LOGS_DIR
 
-def plot_data_strategy_bar():
-    # Data from Image 1
-    strategies = ['Geometry Only', 'Ledger Only', 'Proposed Method\n(Data Fusion)']
-    mae_values = [0.065, 0.072, 0.038]
-    colors = ['#c2c2f0', '#ffb3e6', '#99ff99']
+DEFAULT_RESULTS = LOGS_DIR / "ablation_data"
+STRATEGY_NAMES = {
+    "geometry_only": "Geometry only",
+    "ledger_only": "Maintenance records only",
+    "fusion": "Fusion",
+}
 
-    plt.figure(figsize=(8, 6), dpi=300)
-    bars = plt.bar(strategies, mae_values, color=colors, width=0.4)
 
-    # Add values on top of bars
-    for bar in bars:
-        yval = bar.get_height()
-        plt.text(bar.get_x() + bar.get_width()/2.0, yval + 0.001, f'{yval:.3f}', ha='center', va='bottom', fontsize=11)
+def read_runs(results, seed, *, ratio=None, sweep=False):
+    runs = {}
+    protocol = None
+    for path in sorted(Path(results).glob(f"*_{seed}.json")):
+        run = json.loads(path.read_text(encoding="utf-8"))
+        if run["seed"] != seed or run.get("occlusion"):
+            continue
+        requested = run["ratio"]
+        if (sweep and requested is None) or (not sweep and requested != ratio):
+            continue
+        strategy = run["strategy"]
+        key = strategy, requested
+        if strategy not in STRATEGY_NAMES or key in runs:
+            raise ValueError(f"{path}: unknown or duplicate strategy/ratio {key}")
+        try:
+            settings = tuple(run[field] for field in (
+                "validation_sha256", "labels_sha256", "manifest_sha256",
+                "validation_eligible", "target", "epochs", "pretrained", "train_drawn"
+            ))
+            if not sweep:
+                settings += (run["training_keys_sha256"],)
+        except KeyError as error:
+            raise ValueError(f"{path}: missing {error.args[0]}; rerun the ablation to identify its validation cohort") from error
+        if run["validation_eligible"] < 1 or run["train_drawn"] < 1:
+            raise ValueError(f"{path}: empty training or validation sample set")
+        if protocol is not None and protocol != settings:
+            raise ValueError(f"{path}: samples, labels, split or training settings differ; "
+                             "use a shared cohort, seed and --train-draws budget")
+        protocol = settings
+        if not math.isfinite(run["best_validation_mae"]) or run["best_validation_mae"] < 0:
+            raise ValueError(f"{path}: invalid best validation MAE")
+        runs[key] = run
+    if not runs:
+        raise ValueError(f"No completed runs for seed {seed} and the requested ratio in {results}. "
+                         "Run experiments/run_data_ablation.py with --ratio and --output first.")
+    return runs
 
-    plt.title('Impact of Different Data Annotation Strategies on Model Accuracy', fontsize=14, pad=15)
-    plt.ylabel('MAE ', fontsize=12)
-    plt.ylim(0, 0.08)
-    
-    # Hide top and right spines maybe? Or keep them as in original (has box)
-    plt.grid(axis='y', linestyle='--', alpha=0.7)
-    # 关闭网格保持与手写图表一样的科技感
-    plt.grid(False) 
-    
-    plt.tight_layout()
-    plt.savefig('ablation_data_strategy_en.png')
-    print("✅ 数据策略对比柱状图已生成: ablation_data_strategy_en.png")
 
-def plot_hard_ratio_line():
-    # 读取原始对照基准以及我们的方案 MAE 记录 (对应实验 4)
-    ratios = np.array([0.0, 0.2, 0.4, 0.6, 0.8, 1.0])
-    baseline_mae = np.array([0.040, 0.055, 0.075, 0.100, 0.130, 0.165])
-    proposed_mae = np.array([0.038, 0.041, 0.045, 0.052, 0.061, 0.075])
+def save_plot(fig, output):
+    import matplotlib.pyplot as plt
 
-    plt.figure(figsize=(10, 6), dpi=300)
+    output = Path(output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    fig.tight_layout()
+    fig.savefig(output, dpi=180)
+    plt.close(fig)
+    print(f"Saved {output}")
 
-    # 绘制基础基准线和论文提升方案线
-    plt.plot(ratios, baseline_mae, marker='x', markersize=10, linestyle='--', color='grey', linewidth=2.5, label='Baseline (Single Source)')
-    plt.plot(ratios, proposed_mae, marker='o', markersize=8, linestyle='-', color='#FF4500', linewidth=2.5, label='Proposed Method')
 
-    plt.title('Impact of Hard Sample Ratio on Model Accuracy', fontsize=14, pad=15)
-    plt.xlabel('Hard Sample Ratio', fontsize=12)
-    plt.ylabel('MAE ', fontsize=12)
+def plot_data_strategy_bar(results=DEFAULT_RESULTS, seed=42, ratio=0.0, output="ablation_data_strategy_en.png"):
+    runs = read_runs(results, seed, ratio=ratio)
+    if len(runs) < 2:
+        raise ValueError(f"Need at least two label strategies with the same training ratio ({ratio})")
+    import matplotlib.pyplot as plt
 
-    plt.grid(True, linestyle=':', alpha=0.8)
-    plt.legend(fontsize=11, loc='upper left')
+    selected = [runs[name, ratio] for name in STRATEGY_NAMES if (name, ratio) in runs]
+    fig, ax = plt.subplots(figsize=(7, 4.5))
+    labels = [f"{STRATEGY_NAMES[r['strategy']]}\n{r['train_hard']}/{r['train_drawn']} difficult draws" for r in selected]
+    bars = ax.bar(labels, [r["best_validation_mae"] for r in selected], color="#307888")
+    ax.bar_label(bars, fmt="%.4f", padding=3)
+    ax.margins(y=0.15)
+    ax.set_ylabel("Best validation MAE (relative thickness)")
+    mix = "natural training mix" if ratio is None else f"requested hard fraction {ratio:g}"
+    ax.set_title(f"Label sources · {mix}\n"
+                 f"{selected[0]['validation_eligible']} validation samples · seed {seed}")
+    save_plot(fig, output)
 
-    plt.tight_layout()
-    plt.savefig('ablation_hard_samples_en.png')
-    print("✅ 困难样本分布影响折线图已生成: ablation_hard_samples_en.png")
 
-if __name__ == '__main__':
-    plot_data_strategy_bar()
-    plot_hard_ratio_line()
+def plot_hard_ratio_line(results=DEFAULT_RESULTS, seed=42, output="ablation_hard_samples_en.png"):
+    runs = read_runs(results, seed, sweep=True)
+    import matplotlib.pyplot as plt
+
+    series = {}
+    for strategy in STRATEGY_NAMES:
+        points = sorted((ratio, run["best_validation_mae"]) for (name, ratio), run in runs.items()
+                        if name == strategy)
+        if len(points) >= 2:
+            series[strategy] = points
+    if not series:
+        raise ValueError("Need multiple training ratios for at least one label strategy")
+    fig, ax = plt.subplots(figsize=(7, 4.5))
+    for strategy, points in series.items():
+        xs, ys = zip(*points)
+        ax.plot(xs, ys, "o-", label=STRATEGY_NAMES[strategy])
+    ax.set_xlim(-0.03, 1.03)
+    ax.set_xlabel("Requested difficult-sample fraction in training")
+    ax.set_ylabel("Best validation MAE (relative thickness)")
+    ax.set_title(f"Training sample mix · seed {seed}\n"
+                 f"{next(iter(runs.values()))['validation_eligible']} validation samples")
+    ax.legend()
+    save_plot(fig, output)
+
+
+def main(strategy_filename="ablation_data_strategy_en.png", ratio_filename="ablation_hard_samples_en.png"):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--results", type=Path, default=DEFAULT_RESULTS)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--ratio", default="0.0", help="Training fraction for the strategy chart, or natural")
+    parser.add_argument("--output-dir", type=Path, default=Path("."))
+    parser.add_argument("--plot", choices=("strategy", "ratio", "both"), default="both")
+    args = parser.parse_args()
+    try:
+        if args.plot in ("strategy", "both"):
+            ratio = None if args.ratio == "natural" else float(args.ratio)
+            plot_data_strategy_bar(args.results, args.seed, ratio, args.output_dir / strategy_filename)
+        if args.plot in ("ratio", "both"):
+            plot_hard_ratio_line(args.results, args.seed, args.output_dir / ratio_filename)
+    except (KeyError, ValueError, OSError) as error:
+        parser.error(str(error))
+
+
+if __name__ == "__main__":
+    main()

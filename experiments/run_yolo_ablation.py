@@ -1,4 +1,4 @@
-"""Evaluate geometry, ROI ViT and full-image ViT on the same held-out originals."""
+"""Evaluate ROI versus full-image regression or train a detector augmentation arm."""
 
 import argparse
 import csv
@@ -16,6 +16,7 @@ from src.sample_manifest import label_value, load_labels, partition, source_imag
 from src.vit_inference import load_vit_checkpoint, vit_transform
 from src.tfds_detection import load_yolo_checkpoint, yolo_detections
 from src.wear_geometry import analyze_detections
+from tools.train import AUGMENTATIONS, AUGMENTATION_RUNS, add_training_arguments
 
 
 def evaluate_images(rows, originals, detect, predict_roi, predict_full):
@@ -69,8 +70,8 @@ def evaluate_images(rows, originals, detect, predict_roi, predict_full):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--task", choices=("exp1", "exp2"), default="exp1")
-    parser.add_argument("--augmentation", choices=("all", "no_spatial", "no_mix"), default="all")
-    parser.add_argument("--yolo", type=Path)
+    parser.add_argument("--augmentation", choices=AUGMENTATIONS, default="all")
+    parser.add_argument("--yolo", type=Path, help="Detector checkpoint for exp1")
     parser.add_argument("--roi-weights", type=Path, default=VIT_ROI_BEST_PTH)
     parser.add_argument("--full-weights", type=Path, default=VIT_FULL_BEST_PTH)
     parser.add_argument("--labels", type=Path, default=VIT_LABELS_CSV)
@@ -78,11 +79,17 @@ def main():
     parser.add_argument("--originals", type=Path, default=TRAIN_IMAGES_DIR)
     parser.add_argument("--target", default="actual_ratio", help="Independent reference ratio")
     parser.add_argument("--output", type=Path, default=LOGS_DIR / "ablation_yolo_paired.csv")
+    training = parser.add_argument_group("exp2 detector training")
+    add_training_arguments(training, epochs=100, project=AUGMENTATION_RUNS)
     args = parser.parse_args()
     if args.task == "exp2":
         from experiments.ablation_yolo import train_yolo_ablation
 
-        train_yolo_ablation(experiment_type=args.augmentation)
+        if args.yolo is not None:
+            parser.error("--yolo loads the detector for exp1; use --model to initialize exp2")
+        train_yolo_ablation(args.augmentation, data=args.data, model=args.model, epochs=args.epochs,
+                            imgsz=args.imgsz, batch=args.batch, workers=args.workers,
+                            device=args.device, seed=args.seed, project=args.project)
         return
 
     try:
