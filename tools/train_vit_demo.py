@@ -22,11 +22,11 @@ if str(__root_dir) not in sys.path:
     如果需要进行正式的大规模训练，请使用 `train_vit.py`。
 
 数据流 (Data Flow)：
-    Input: `vit_data/images` 和 `vit_data/labels.csv`。
+    Input: `data/vit_data/images` 和 `data/vit_data/labels.csv`。
     Process: 
         加载数据集 -> 实例化 BrakeShoeLifeModel -> 小批量前向传播 -> 反向传播更新权重。
     Output: 
-        生成演示用的权重文件 `vit_data/vit_demo_best.pth`。
+        按训练集平均 Smooth L1 损失选择演示权重，写入 `weights/vit_demo_best.pth`。
 """
 import os
 import csv
@@ -48,7 +48,6 @@ csv_path = str(VIT_LABELS_CSV)
 # save_path = r"./data"
 save_path = str(VIT_DEMO_BEST_PTH)
 
-# 强烈建议尽早借用/租用 GPU 进行训练，CPU太慢了
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 batch_size = 4  # 样本少，BatchSize 调小，增加参数更新频率
@@ -83,15 +82,14 @@ class BrakeShoeDemoDataset(Dataset):
 
         return image, torch.tensor(label, dtype=torch.float32)
 
-# ============ 3. 核心科技：重度数据增强 ============
-# 这就是你在答辩时可以大书特书的“数据扩充策略”
+# 演示模型的训练增强
 demo_transform = transforms.Compose([
     transforms.Resize((224, 224)),
     # 1. 随机旋转（±15度），模拟摄像头安装公差
     transforms.RandomRotation(degrees=15),
     # 2. 随机改变亮度、对比度、饱和度，模拟早晚光照和不同程度的铁锈
     transforms.ColorJitter(brightness=0.4, contrast=0.4, saturation=0.4),
-    # 3. 随机水平翻转（因为左右闸瓦是对称的，翻转能直接让数据翻倍）
+    # 随机水平翻转
     transforms.RandomHorizontalFlip(p=0.5),
     # 4. 随机高斯模糊，模拟列车高速行驶时的 TFDS 动态抓拍模糊
     transforms.GaussianBlur(kernel_size=3, sigma=(0.1, 2.0)),
@@ -101,7 +99,7 @@ demo_transform = transforms.Compose([
     transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
 ])
 
-# 所有数据全拿来做训练（不再保留验证集，追求极致的展示效果）
+# 早期演示模型使用全部有效标签训练，没有独立验证集。
 full_dataset = BrakeShoeDemoDataset(csv_path, data_dir, transform=demo_transform)
 train_loader = DataLoader(full_dataset, batch_size=batch_size, shuffle=True)
 
@@ -114,9 +112,7 @@ model.to(device)
 criterion = nn.SmoothL1Loss()
 optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
 
-# ============ 5. 暴力拟合训练循环 ============
-print(f"🚀 启动 Demo 专用暴力训练模式 | 设备: {device} | 有效样本: {len(full_dataset)}")
-print("💡 提示：引入重度数据增强，相当于每次 Epoch 都在学习全新变体的图像！")
+print(f"训练早期演示模型 | 设备: {device} | 训练样本: {len(full_dataset)} | 无独立验证集")
 
 best_train_loss = float("inf")
 
@@ -146,6 +142,6 @@ for epoch in range(epochs):
     if avg_loss < best_train_loss:
         best_train_loss = avg_loss
         torch.save(model.state_dict(), save_path)
-        print(f"   🌟 发现更优权重，已保存至 -> {save_path}")
+        print(f"已保存训练损失最低的演示权重：{save_path}")
 
-print("\n🎉 训练完成！此权重已完美适应你的演示数据集，可直接嵌入 PyQt5 界面使用。")
+print(f"训练完成，最低训练集 Smooth L1 损失为 {best_train_loss:.5f}。")

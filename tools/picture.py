@@ -1,26 +1,16 @@
 """
 项目名称 (Project): TFDS 列车闸瓦智能监测与寿命预测系统 (Railway Brake Shoe Intelligent Monitoring & RUL Prediction System)
 模块 (Module): picture.py
-描述 (Description): 图像处理辅助工具，包含基本的图片存取、标注绘制。
+描述 (Description): 读取样例图像，输出几何变换、颜色扰动、Mosaic 与 MixUp 的对照图。
 """
 
-import sys
 from pathlib import Path
-
-__current_dir = Path(__file__).resolve().parent
-__root_dir = __current_dir.parent
-if str(__root_dir) not in sys.path:
-    sys.path.append(str(__root_dir))
-    sys.path.append(str(__root_dir / "src"))
-    sys.path.append(str(__root_dir / "configs"))
-
-import os
 import cv2
 import numpy as np
 import random
 import argparse
 # -----------------------------
-# 基础增强 (对应 train.py 配置)
+# 用于图像增强示意的变换
 # -----------------------------
 
 def random_rotation(img, degrees=45):
@@ -41,8 +31,8 @@ def random_translation(img, translate=0.3):
 def random_scale(img, scale_range=0.5):
     h, w = img.shape[:2]
     # 固定缩小一倍方便展示
-    s = 0.5 
-    new_w, new_h = int(w * s), int(h * s)
+    s = scale_range
+    new_w, new_h = max(1, int(w * s)), max(1, int(h * s))
     resized = cv2.resize(img, (new_w, new_h))
     
     canvas = np.full((h, w, 3), 114, dtype=np.uint8)
@@ -89,7 +79,7 @@ def mosaic_4(imgs, size=640):
         # 将图片等比缩放到接近尺寸
         h0, w0 = img.shape[:2]
         r = s / max(h0, w0)
-        new_w, new_h = int(w0 * r), int(h0 * r)
+        new_w, new_h = max(1, int(w0 * r)), max(1, int(h0 * r))
         img = cv2.resize(img, (new_w, new_h))
         h, w = img.shape[:2]
         
@@ -151,16 +141,20 @@ def create_demo_grid(images, labels, cols=4, size=350):
 # -----------------------------
 
 def main(input_dir, output_dir):
-    os.makedirs(output_dir, exist_ok=True)
-    img_paths = [r"./data"]
-    assert len(img_paths) >= 1, "至少需要1张图"
-    imgs = [cv2.imread(p) for p in img_paths]
-    
+    imgs = []
+    for path in sorted(Path(input_dir).iterdir()):
+        if not path.is_file() or path.suffix.lower() not in {".jpg", ".jpeg", ".png"}:
+            continue
+        raw = np.fromfile(path, dtype=np.uint8)
+        image = cv2.imdecode(raw, cv2.IMREAD_COLOR) if raw.size else None
+        if image is not None:
+            imgs.append(image)
+        if len(imgs) == 4:
+            break
+    if not imgs:
+        raise ValueError(f"未找到可读取的 JPG 或 PNG 图像：{input_dir}")
     base_img = imgs[0]
-    if base_img is None:
-        print("图片路径可能错误，无法读取 1.jpg")
-        return
-    # 对应 train.py 里的各项增强 (强显化参数)
+    # 预览使用较强的变换幅度，实际训练参数见 tools/train.py。
     rot = random_rotation(base_img, 45)                       # 旋转加剧到45度
     trans = random_translation(base_img, 0.3)                 # 平移加剧到30%
     scale = random_scale(base_img, 0.5)                       # 强制缩小到50%展示边缘
@@ -168,32 +162,33 @@ def main(input_dir, output_dir):
     flip = horizontal_flip(base_img)                          # 保持翻转
     # 拼接类增强
     mosaic_imgs = imgs.copy()
-    # 为了PPT展示能够一眼看懂Mosaic是在干嘛，使用四张特效截然不同而且尺寸不一的图硬拼
+    # 输入图像不足四张时，用变换后的图像补足 Mosaic 的输入。
     mosaic_imgs.extend([rot, hsv, scale])
     mos = mosaic_4(mosaic_imgs[:4])                           
     
-    # Mixup: 用原图强制叠加水平翻转的图，出现明显的重影视角，观众一眼就懂
+    # MixUp 示意使用原图及其水平翻转图。
     mix = mixup(base_img, flip, 0.5)                   
-    # 保存单图
-    cv2.imwrite(os.path.join(output_dir, "0_original.jpg"), base_img)
-    cv2.imwrite(os.path.join(output_dir, "1_rotation.jpg"), rot)
-    cv2.imwrite(os.path.join(output_dir, "2_translation.jpg"), trans)
-    cv2.imwrite(os.path.join(output_dir, "3_scale.jpg"), scale)
-    cv2.imwrite(os.path.join(output_dir, "4_color_jitter.jpg"), hsv)
-    cv2.imwrite(os.path.join(output_dir, "5_flip.jpg"), flip)
-    cv2.imwrite(os.path.join(output_dir, "6_mosaic.jpg"), mos)
-    cv2.imwrite(os.path.join(output_dir, "7_mixup.jpg"), mix)
-    # 拼接展示图 (排版为2行4列)，更适合PPT横版使用
     demo_images = [base_img, rot, trans, scale, hsv, flip, mos, mix]
     demo_labels = ["Original", "Rotation (45 deg)", "Translation (30%)", "Scale (50%)", 
                    "Color Jitter (Strong)", "Horiz Flip", "Mosaic", "MixUp"]
     demo = create_demo_grid(demo_images, demo_labels, cols=4, size=350)
-    cv2.imwrite(os.path.join(output_dir, "demo_all_ppt.jpg"), demo)
-    print(f"✅ 生成完毕! 所有结果与PPT展示图已输出在: {output_dir}")
+    names = ("0_original", "1_rotation", "2_translation", "3_scale", "4_color_jitter",
+             "5_flip", "6_mosaic", "7_mixup", "demo_all_ppt")
+    destination = Path(output_dir)
+    destination.mkdir(parents=True, exist_ok=True)
+    for name, image in zip(names, [*demo_images, demo]):
+        ok, encoded = cv2.imencode(".jpg", image)
+        if not ok:
+            raise OSError(f"无法编码图像：{name}")
+        encoded.tofile(destination / f"{name}.jpg")
+    print(f"已保存 8 张增强示例和 1 张对照图：{destination}")
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--input_dir", type=str, default=".")
+    parser.add_argument("--input_dir", type=Path, default=Path(__file__).resolve().parents[1] / "examples" / "assets")
     parser.add_argument("--output_dir", type=str, default="./output")
     args = parser.parse_args()
-    main(args.input_dir, args.output_dir)
+    try:
+        main(args.input_dir, args.output_dir)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))

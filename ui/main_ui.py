@@ -84,7 +84,6 @@ class BrakeShoeMonitor(QMainWindow):
             self.log_info(f"已加载 ViT 检查点 · {source} · {checkpoint.name}")
 
     def init_ui(self):
-        # ... (此处 UI 布局代码与上一版完全一致，为了节省篇幅略过冗余构建代码，直接看核心逻辑)
         main_widget = QWidget()
         self.setCentralWidget(main_widget)
         main_layout = QHBoxLayout(main_widget)

@@ -22,3 +22,4 @@ __pycache__/
 # 其他忽略
 消融实验/
 .DS_Store
+desktop.ini
