@@ -37,6 +37,12 @@
 | [`experiments/`](experiments/) | ROI、数据来源及模型策略的对照实验脚本 |
 | [`ui/`](ui/) | PyQt5 桌面原型和 Streamlit Web 原型 |
 
+## Streamlit 界面预览
+
+![原版 Streamlit 界面的合成样例运行截图](docs/assets/tfds-streamlit-synthetic-preview.jpg)
+
+*原版 Streamlit 界面的本地运行截图。检测框来自预置标注，图中的厚度、里程、天数和退化曲线均为模拟输出。*
+
 ## 本地查看
 
 从仓库根目录安装依赖。完整推理需要另行通过授权渠道准备模型权重，权重路径见 [`configs/path_config.py`](configs/path_config.py)。

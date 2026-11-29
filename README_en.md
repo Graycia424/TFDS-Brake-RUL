@@ -37,6 +37,12 @@ The public repository provides the shareable algorithm implementation, training 
 | [`experiments/`](experiments/) | ROI, label source, and model strategy comparisons |
 | [`ui/`](ui/) | PyQt5 desktop and Streamlit web prototypes |
 
+## Streamlit Interface Preview
+
+![Original Streamlit interface running a synthetic example](docs/assets/tfds-streamlit-synthetic-preview.jpg)
+
+*Screenshot of the original Streamlit interface running locally. Detection boxes use preset annotations. The displayed thickness, distance, days, and degradation curve are simulated outputs.*
+
 ## Local Setup
 
 Install dependencies from the repository root. Full inference requires authorized model weights. See [`configs/path_config.py`](configs/path_config.py) for the checkpoint locations.
