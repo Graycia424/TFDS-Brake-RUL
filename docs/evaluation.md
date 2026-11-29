@@ -41,6 +41,8 @@ ROI and full-image training use the same label CSV, group manifest and validatio
 
 ViT head, loss, and freeze ablations consume the same group manifest and use its train and validation rows. The ablations preserve the chosen loss in the log and select checkpoints using the common validation MAE. Metrics and checkpoints are written to `logs/ablation_vit_grouped/` by default. Pass `--target actual_ratio` to train and validate on an independent relative thickness label when it is available.
 
+For older tools that expect original-image names in the `filename` column, run `python src/generate_full_labels.py`. It reads `data/vit_data/labels.csv`, writes `data/vit_data/full_labels.csv` for rows whose original images exist under `data/train/images/`, and reports how many originals were missing.
+
 The evaluator uses the same held-out originals for the direct geometry baseline, ROI regression and full-image regression. It records one row per original and a reason per missing result. The summary includes each method's prediction coverage on the full test split, its MAE on labeled and evaluable samples, and paired MAE on the common samples for each comparison. The reference column represents a comparable relative scale. Calibration of geometric scores to measured millimeters uses a separate fit and an independent validation set.
 
 ## Plotting label-source comparisons
