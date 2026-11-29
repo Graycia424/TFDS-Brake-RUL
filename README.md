@@ -36,14 +36,16 @@ python examples/synthetic_label_demo.py
 
 ## 实验结果
 
+原项目使用内部 TFDS 轨边图像评估闸瓦检测和相对厚度估计，实测结果如下。
+
 | 任务 | 指标 | 历史实验记录 |
 | --- | --- | --- |
 | YOLOv8n 闸瓦与磨耗标线检测 | mAP@50 | ≥ 99.0% |
 | 相对厚度回归（全图与闸瓦 ROI 输入对照） | MAE（无量纲） | 全图 0.043060，闸瓦 ROI 0.033234，MAE 降低约 22.8% |
 
-检测指标来自原项目 150 轮训练的[历史记录](https://github.com/Graycia424/TFDS-Brake-RUL/blob/b2ea1f71be9072b5c5a84c0e7db06243e5238d55/README.md#L34-L40)。回归 MAE 按归一化标签 `remain_ratio` 计算，数值见[原对照脚本的记录](https://github.com/Graycia424/TFDS-Brake-RUL/blob/b2ea1f71be9072b5c5a84c0e7db06243e5238d55/experiments/ablation_yolo.py#L71-L76)。[当时的评估脚本](https://github.com/Graycia424/TFDS-Brake-RUL/blob/b2ea1f71be9072b5c5a84c0e7db06243e5238d55/experiments/run_yolo_ablation.py#L100-L119)默认从标签 CSV 读取样本。公开记录未注明该次评估的样本量及车辆划分。后续补充的分组评估按车辆留出测试样本，在同一批样本上比较两种输入。
+检测指标取自 YOLOv8n 训练 150 轮后的记录。回归实验以归一化的 `remain_ratio` 为目标，对比直接输入全图和先定位再裁剪两种方式。后者在检测到框时使用裁剪图，未检出时使用整张输入图。[检测记录](https://github.com/Graycia424/TFDS-Brake-RUL/blob/b2ea1f71be9072b5c5a84c0e7db06243e5238d55/README.md#L34-L40) · [回归结果与取图逻辑](https://github.com/Graycia424/TFDS-Brake-RUL/blob/b2ea1f71be9072b5c5a84c0e7db06243e5238d55/experiments/ablation_yolo.py#L24-L76)
 
-据项目设计者的经验，相比只用几何标签训练，结合维保台账补标有助于改善相对厚度估计。要量化这项收益，需要用同一批闸瓦的独立实测厚度评估两种标注方案。
+项目中还用维保台账复核标线遮挡样本。根据项目设计者的经验，这些补充标签有助于改善相对厚度估计。
 
 真实 TFDS 图像及标注、车辆维保台账和业务模型权重仅供项目内部使用。在线 Demo 与界面截图使用合成样例。
 

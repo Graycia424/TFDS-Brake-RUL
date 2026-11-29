@@ -36,14 +36,16 @@ After installing the dependencies, run `python -m unittest discover -s tests -v`
 
 ## Experimental Results
 
+The original project evaluated brake shoe detection and relative thickness estimation on internal TFDS trackside images.
+
 | Task | Metric | Historical result |
 | --- | --- | --- |
 | YOLOv8n brake shoe and wear-mark detection | mAP@50 | ≥ 99.0% |
 | Relative thickness regression with full-image and brake shoe ROI inputs | MAE (unitless) | Full image 0.043060, brake shoe ROI 0.033234, approximately 22.8% lower MAE |
 
-The [original project README](https://github.com/Graycia424/TFDS-Brake-RUL/blob/b2ea1f71be9072b5c5a84c0e7db06243e5238d55/README.md#L34-L40) reports the detection result after 150 epochs. The [original regression comparison](https://github.com/Graycia424/TFDS-Brake-RUL/blob/b2ea1f71be9072b5c5a84c0e7db06243e5238d55/experiments/ablation_yolo.py#L71-L76) reports MAE on the normalized `remain_ratio` target. The [evaluation script at the time](https://github.com/Graycia424/TFDS-Brake-RUL/blob/b2ea1f71be9072b5c5a84c0e7db06243e5238d55/experiments/run_yolo_ablation.py#L100-L119) read samples from the label CSV by default. The sample count and vehicle split for that run are undocumented. The grouped evaluation added later holds out vehicles and compares both inputs on common test samples.
+The detection metric was recorded after 150 epochs of YOLOv8n training. The regression experiment compared two inputs against the normalized `remain_ratio` target. One pipeline used the full image throughout. The other used a crop when the detector returned a box and the full input image when it found none. [Detection record](https://github.com/Graycia424/TFDS-Brake-RUL/blob/b2ea1f71be9072b5c5a84c0e7db06243e5238d55/README.md#L34-L40) · [Regression results and crop selection](https://github.com/Graycia424/TFDS-Brake-RUL/blob/b2ea1f71be9072b5c5a84c0e7db06243e5238d55/experiments/ablation_yolo.py#L24-L76)
 
-In the project designer’s experience, supplementing geometric labels with maintenance records can improve relative thickness estimates over training with geometric labels alone. Quantifying that gain requires evaluating both labeling strategies against independent thickness measurements from the same brake shoes.
+The project also used maintenance records to review samples with obscured wear marks. In the project designer’s experience, these additional labels helped improve relative thickness estimates.
 
 Original TFDS images and annotations, vehicle maintenance records, and operational model weights are kept internal to the project. The online demo and interface screenshot use synthetic examples.
 

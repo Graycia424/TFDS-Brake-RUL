@@ -17,6 +17,8 @@ The figure `experiment2_augmentation.png` uses validation mAP@50 from the last e
 
 ## Sample identity and split
 
+The vehicle split below applies to the thickness regressors. With the default paths, their source images come from the detector's training directory. To evaluate the full pipeline on unseen vehicles, reserve those vehicles before training either stage and use their original images for the paired evaluation. The historical MAE values in the README come from the original project run. Its public summary gives aggregate errors without specifying the sample count or vehicle split.
+
 ```bash
 python src/prepare_vit_dataset.py --source data/train/images --yolo weights/detector.pt
 python -m src.sample_manifest --labels data/vit_data/labels.csv --groups data/vit_data/groups.csv --output data/vit_data/split_manifest.csv
