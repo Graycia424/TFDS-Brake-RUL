@@ -4,6 +4,8 @@
 
 This undergraduate innovation project studies brake shoe detection and wear estimation in trackside images of freight trains. The system uses YOLOv8n to locate brake shoes and wear marks, builds training supervision from mark geometry, and uses a Vision Transformer (ViT) to estimate relative thickness from cropped brake shoe images.
 
+**[Open the interactive demo](https://tfds-brake-wear-demo.graycia424.chatgpt.site)** · Explore synthetic cases with a clear wear mark, an occluded mark, or a missed brake shoe detection.
+
 ![Synthetic demonstration of brake shoe detection, wear-mark measurement, and ViT thickness regression](docs/assets/tfds-brake-shoe-wear-demo.png)
 
 *The figure uses synthetic imagery. On the right, dashed arrows indicate training supervision and solid arrows indicate the image inference path.*
