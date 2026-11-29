@@ -33,9 +33,9 @@ import torch.nn as nn
 from torchvision.models import vit_b_16, ViT_B_16_Weights
 
 class BrakeShoeLifeModel(nn.Module):
-    def __init__(self, freeze_encoder=True):
+    def __init__(self, freeze_encoder=True, pretrained=True):
         super().__init__()
-        self.vit = vit_b_16(weights=ViT_B_16_Weights.IMAGENET1K_V1)
+        self.vit = vit_b_16(weights=ViT_B_16_Weights.IMAGENET1K_V1 if pretrained else None)
         
         if freeze_encoder:
             for param in self.vit.parameters():

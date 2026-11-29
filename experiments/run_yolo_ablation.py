@@ -1,157 +1,130 @@
-"""
-项目名称 (Project): TFDS 列车闸瓦智能监测与寿命预测系统 (Railway Brake Shoe Intelligent Monitoring & RUL Prediction System)
-模块 (Module): run_yolo_ablation.py
-描述 (Description): YOLO 感知边界与抗干扰消融实验启动引擎。
-"""
+"""Evaluate geometry, ROI ViT and full-image ViT on the same held-out originals."""
+
+import argparse
+import csv
+import json
 import sys
 from pathlib import Path
-# Add project root to sys.path
-__current_dir = Path(__file__).resolve().parent
-__root_dir = __current_dir.parent
-if str(__root_dir) not in sys.path:
-    sys.path.append(str(__root_dir))
-    sys.path.append(str(__root_dir / "src"))
-    sys.path.append(str(__root_dir / "configs"))
-"""
-【消融实验：YOLO感知与数据增强】
-本脚本用于评估YOLO基础的ROI裁剪精度和不同增强策略对上游任务的支持效果。
-功能：
-    * 实验1：对比YOLO-ROI裁剪与全图输入对ViT模型性能的影响
-    * 实验2：验证空间感知、图像混合、其他增强手段的必要性与收益
-操作方式：
-    修改 RUN_TASK 变量选择实验类型。
-"""
-import sys
-import os
-import csv
-import torch
-import cv2
-import pandas as pd
-from ultralytics import YOLO
 
-# 步骤一：导入检测与裁剪流程包装组件
-from ablation_yolo import get_vit_input_image, train_yolo_ablation
-from model_vit import BrakeShoeLifeModel
-from path_config import VIT_LABELS_CSV, VIT_ROI_BEST_PTH, VIT_FULL_BEST_PTH, LOGS_DIR
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-# =====================================================================
-#                       【检测策略设定区】
-# =====================================================================
-# 指令分发标识:
-# 'exp1' (执行ROI裁剪评估) | 'exp2' (执行增强策略验证)
-RUN_TASK = 'exp1'
-# ----------------- 实验1 (YOLO前置裁剪) 配置 -----------------
-# True：使用YOLO定位裁剪输入网络 | False：全图直接输入网络
-USE_ROI_CROP = True
-# 已训练完成的 ViT 权重（分别对应 ROI 和 全图训练）
-VIT_ROI_WEIGHTS = str(VIT_ROI_BEST_PTH)
-VIT_FULL_WEIGHTS = str(VIT_FULL_BEST_PTH)
-# 评估样本上限（None 表示使用全部）
-EVAL_MAX_SAMPLES = None
-# 评估日志
-LOG_PATH = os.path.join(str(LOGS_DIR), "ablation_yolo_roi_full.csv")
-os.makedirs(str(LOGS_DIR), exist_ok=True)
-# ----------------- 实验2 (YOLO数据增强) 配置 -----------------
-# 支持参数: 'all' (全部使用), 'no_spatial' (无空间变换), 'no_mix' (无图像混合)
-YOLO_AUG_STRATEGY = 'all'
-# =====================================================================
+from configs.path_config import (LOGS_DIR, TRAIN_IMAGES_DIR, VIT_FULL_BEST_PTH, VIT_LABELS_CSV,
+                                 VIT_ROI_BEST_PTH, get_latest_yolo_best)
+from src.paired_evaluation import evaluate
+from src.sample_manifest import label_value, load_labels, partition, source_image
+from src.vit_inference import load_vit_checkpoint, vit_transform
+from src.tfds_detection import load_yolo_checkpoint, yolo_detections
+from src.wear_geometry import analyze_detections
 
-def _evaluate_vit_on_split(yolo_model, vit_weights, use_roi_crop, df, device, transform):
-    if not os.path.exists(vit_weights):
-        print(f"缺少权重文件: {vit_weights}，请先完成对应训练。")
-        return None
-    vit_model = BrakeShoeLifeModel().to(device)
-    vit_model.load_state_dict(torch.load(vit_weights, map_location=device))
-    vit_model.eval()
-    mae_sum = 0.0
-    valid_count = 0
-    for _, row in df.iterrows():
-        img_path = row['img_path'] if 'img_path' in df.columns else f"vit_data/images/{row['filename']}"
-        label = float(row['remain_ratio'])
-        if label < 0:
-            continue
-        roi_img_np = get_vit_input_image(
-            image_path=img_path,
-            yolo_model=yolo_model,
-            use_roi_crop=use_roi_crop
-        )
-        if roi_img_np is not None:
-            input_tensor = transform(roi_img_np).unsqueeze(0).to(device)
-            with torch.no_grad():
-                pred = vit_model(input_tensor).item()
-            mae_sum += abs(pred - label)
-            valid_count += 1
-    if valid_count == 0:
-        return None
-    return mae_sum / valid_count
 
-def run_experiment_1_roi_vs_full():
-    """ 评估有无前置位置聚焦验证对比对性能的影响 """
-    print("开始执行评估流程，进行 ROI 和 全图两套权重对比。")
-    device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-    # 加载已训练完成的模型权重
-    print("正在载入参数配置...")
+def evaluate_images(rows, originals, detect, predict_roi, predict_full):
+    from PIL import Image
+
+    # Cache only the current sample. All methods share the same original and detection.
+    cached_key, cached = None, None
+
+    def observation(row):
+        nonlocal cached_key, cached
+        if row["sample_key"] != cached_key:
+            cached_key = row["sample_key"]
+            path = source_image(row, originals)
+            try:
+                with Image.open(path) as opened:
+                    image = opened.convert("RGB")
+            except OSError:
+                cached = None, None, "image_unreadable"
+            else:
+                try:
+                    geometry = analyze_detections(detect(image), image.size)
+                except (RuntimeError, ValueError):
+                    cached = image, None, "detector_failed"
+                else:
+                    cached = image, geometry, geometry.reason
+        return cached
+
+    def geometry_score(row):
+        _, geometry, reason = observation(row)
+        return (geometry.score, reason) if geometry is not None else (None, reason)
+
+    def regress(predict, image):
+        try:
+            return predict(image), ""
+        except (RuntimeError, ValueError):
+            return None, "regressor_failed"
+
+    def roi(row):
+        image, geometry, reason = observation(row)
+        if geometry is None or geometry.roi is None:
+            return None, reason
+        return regress(predict_roi, image.crop(geometry.roi))
+
+    def full(row):
+        image, _, _ = observation(row)
+        return regress(predict_full, image) if image is not None else (None, "image_unreadable")
+
+    return evaluate(rows, {"geometry": geometry_score, "roi": roi, "full": full})
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--task", choices=("exp1", "exp2"), default="exp1")
+    parser.add_argument("--augmentation", choices=("all", "no_spatial", "no_mix"), default="all")
+    parser.add_argument("--yolo", type=Path)
+    parser.add_argument("--roi-weights", type=Path, default=VIT_ROI_BEST_PTH)
+    parser.add_argument("--full-weights", type=Path, default=VIT_FULL_BEST_PTH)
+    parser.add_argument("--labels", type=Path, default=VIT_LABELS_CSV)
+    parser.add_argument("--manifest", type=Path, default=VIT_LABELS_CSV.with_name("split_manifest.csv"))
+    parser.add_argument("--originals", type=Path, default=TRAIN_IMAGES_DIR)
+    parser.add_argument("--target", default="actual_ratio", help="Independent reference ratio")
+    parser.add_argument("--output", type=Path, default=LOGS_DIR / "ablation_yolo_paired.csv")
+    args = parser.parse_args()
+    if args.task == "exp2":
+        from experiments.ablation_yolo import train_yolo_ablation
+
+        train_yolo_ablation(experiment_type=args.augmentation)
+        return
+
     try:
-        yolo_model = YOLO('runs/detect/train/weights/best.pt')  # 使用最佳权重
-    except:
-        yolo_model = YOLO('yolov8n.pt') # 缺失则加载基础权重容错
-    import torchvision.transforms as T
-    transform = T.Compose([
-        T.ToPILImage(), T.Resize((224, 224)), T.ToTensor(),
-        T.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
-    ])
-    df = pd.read_csv(VIT_LABELS_CSV)
-    if EVAL_MAX_SAMPLES is not None:
-        df = df.head(EVAL_MAX_SAMPLES)
-        
-    roi_mae = _evaluate_vit_on_split(
-        yolo_model=yolo_model,
-        vit_weights=VIT_ROI_WEIGHTS,
-        use_roi_crop=True,
-        df=df,
-        device=device,
-        transform=transform,
-    )
-    full_mae = _evaluate_vit_on_split(
-        yolo_model=yolo_model,
-        vit_weights=VIT_FULL_WEIGHTS,
-        use_roi_crop=False,
-        df=df,
-        device=device,
-        transform=transform,
-    )
-    
-    if not os.path.exists(LOG_PATH):
-        with open(LOG_PATH, "w", newline="", encoding="utf-8") as f:
-            writer = csv.writer(f)
-            writer.writerow(["variant", "weights", "use_roi_crop", "mae"])
-            
-    if roi_mae is not None:
-        print(f"ROI 训练权重评估 MAE: {roi_mae:.4f} (USE_ROI_CROP=True)")
-        with open(LOG_PATH, "a", newline="", encoding="utf-8") as f:
-            writer = csv.writer(f)
-            writer.writerow(["roi", VIT_ROI_WEIGHTS, True, f"{roi_mae:.6f}"])
-            
-    if full_mae is not None:
-        print(f"全图训练权重评估 MAE: {full_mae:.4f} (USE_ROI_CROP=False)")
-        with open(LOG_PATH, "a", newline="", encoding="utf-8") as f:
-            writer = csv.writer(f)
-            writer.writerow(["full", VIT_FULL_WEIGHTS, False, f"{full_mae:.6f}"])
-            
-    if roi_mae is not None and full_mae is not None:
-        print("流程完毕，请以同一验证集 MAE 对比 ROI 和 全图权重。")
+        rows = partition(load_labels(args.labels, required=(args.target,)), args.manifest)["test"]
+        for row in rows:
+            row["target"] = label_value(row, args.target)
 
-def run_experiment_2_yolo_aug():
-    """ 假定分支设定激活相应环境重新训练网络以做效能比对 """
-    print(f"启动实验进程，当前所选的特征增强策略: '{YOLO_AUG_STRATEGY}'")
-    # 指定特定数据组合配置以启动学习计算进程
-    train_yolo_ablation(experiment_type=YOLO_AUG_STRATEGY)
-    print("训练子进程已部署，运行结束后请从 runs/detect 日志目录摘取 mAP@50 数据记录归档。")
+        detector_path = args.yolo or get_latest_yolo_best()
+        for name, path in (("YOLO", detector_path), ("ROI ViT", args.roi_weights), ("full ViT", args.full_weights)):
+            if not path.is_file():
+                raise FileNotFoundError(f"Missing {name} checkpoint: {path}")
 
-if __name__ == '__main__':
-    if RUN_TASK == 'exp1':
-        run_experiment_1_roi_vs_full()
-    elif RUN_TASK == 'exp2':
-        run_experiment_2_yolo_aug()
-    else:
-        print("无效的执行指令标识参数，请排查脚本内的 RUN_TASK 变量配置。")
+        import torch
+
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        roi_model = load_vit_checkpoint(args.roi_weights, device)
+        full_model = load_vit_checkpoint(args.full_weights, device)
+        detector = load_yolo_checkpoint(detector_path)
+        transform = vit_transform()
+
+        def predict(model, image):
+            with torch.inference_mode():
+                return model(transform(image).unsqueeze(0).to(device)).item()
+
+        records, summary = evaluate_images(
+            rows, args.originals,
+            lambda image: yolo_detections(detector.predict(image, conf=0.5, verbose=False)[0]),
+            lambda image: predict(roi_model, image), lambda image: predict(full_model, image),
+        )
+        summary.update(target=args.target, manifest=str(args.manifest),
+                       checkpoints={"geometry": str(detector_path), "roi": str(args.roi_weights),
+                                    "full": str(args.full_weights)})
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        with args.output.open("w", encoding="utf-8", newline="") as file:
+            writer = csv.DictWriter(file, fieldnames=records[0].keys())
+            writer.writeheader()
+            writer.writerows(records)
+        args.output.with_suffix(".summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    except (OSError, ValueError, RuntimeError) as exc:
+        parser.error(str(exc))
+    print(json.dumps(summary, indent=2))
+
+
+if __name__ == "__main__":
+    main()

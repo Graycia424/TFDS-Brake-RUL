@@ -13,46 +13,32 @@ if str(__root_dir) not in sys.path:
     sys.path.append(str(__root_dir / "src"))
     sys.path.append(str(__root_dir / "configs"))
 
-"""
-【Application: 桌面端智能监测主程序 (PyQt5)】
-功能：
-    系统的最终演示客户端（"终极演示版"）。
-    提供了一个图形化界面，集成了 YOLO 和 ViT 两个模型，实现端到端的检测与预测。
-
-数据流 (Data Flow)：
-    User Input: 用户选择一张现场拍摄的图像。
-    Stage 1 (YOLO): 加载 `best.pt` -> 检测并定位闸瓦位置 -> 在图上画框 -> 裁剪出 ROI 区域。
-    Stage 2 (ViT): 加载 `vit_best.pth` -> 将 ROI 区域送入 ViT 模型 -> 预测磨损比例 (Ratio)。
-    Post-Process: 
-        Ratio -> 映射为剩余里程/天数 (基于假设的物理消耗率)。
-    Output: 界面显示带有标注的图像、磨损进度条、剩余使用寿命估算及检修建议。
-"""
-import sys
 import os
 import cv2
 import torch
-import numpy as np
 import datetime
+from html import escape
 from PIL import Image
-from torchvision import transforms
-from ultralytics import YOLO
 
-from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
-                             QHBoxLayout, QLabel, QPushButton, QFileDialog, 
+from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
+                             QHBoxLayout, QLabel, QPushButton, QFileDialog,
                              QTextEdit, QFrame, QGridLayout)
-from PyQt5.QtGui import QPixmap, QImage, QFont, QColor, QTextCursor
-from PyQt5.QtCore import Qt, QTimer
-# 导入基于定制化改进网络架构的寿命回归预测模型
-from model_vit import BrakeShoeLifeModel
-from path_config import get_latest_yolo_best, VIT_DEMO_BEST_PTH
+from PyQt5.QtGui import QPixmap, QImage, QFont, QTextCursor
+from PyQt5.QtCore import Qt
+from configs.path_config import get_latest_yolo_best, VIT_DEMO_BEST_PTH
+from src.vit_inference import load_vit_checkpoint, vit_transform
+from src.tfds_detection import load_yolo_checkpoint, yolo_detections
+from src.wear_geometry import analyze_detections
+
+
 class BrakeShoeMonitor(QMainWindow):
     """
     列车闸瓦智能监测终端（主窗口类）
-    基于 PyQt5 实现。完成 "图片载入 -> YOLO检测/裁剪 -> ViT评估占比 -> 物理映射RUL -> 报告渲染" 的闭环管线。
+    基于 PyQt5 实现。加载图像、检测闸瓦 ROI 并显示无量纲回归输出。
     """
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("TFDS 列车闸瓦智能监测与端到端寿命预测终端 v2.0 (终极演示版)")
+        self.setWindowTitle("TFDS 列车闸瓦磨耗监测")
         self.resize(1200, 800)
         
         # ====== 核心样式表 (QSS) ======
@@ -68,36 +54,24 @@ class BrakeShoeMonitor(QMainWindow):
 
         self.current_image_path = None
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        self.max_thickness = 45.0  # 假设全新闸瓦厚度为 45mm
 
         self.init_ui()
         self.log_info("系统初始化完成。")
         
-        # ==================== 1. 加载端到端双阶段 AI 模型 ====================
-        self.log_info("⏳ 正在唤醒底层 AI 推理引擎，请稍候...", color="#f0883e")
-        QApplication.processEvents() # 刷新UI防止卡死
+        self.btn_detect.setEnabled(False)
         try:
-            # 1.1 加载 YOLOv8
-            # self.yolo_model = YOLO(r"./data")
-            self.yolo_model = YOLO(str(get_latest_yolo_best()))
-            self.log_info("✅ YOLOv8 空间定位模型加载完毕。")
-            
-            # 1.2 加载 ViT 及其预处理
-            self.vit_model = BrakeShoeLifeModel(freeze_encoder=False)
-            # self.vit_model.load_state_dict(torch.load(r"./data", map_location=self.device))
-            self.vit_model.load_state_dict(torch.load(str(VIT_DEMO_BEST_PTH), map_location=self.device))
-            self.vit_model.to(self.device)
-            self.vit_model.eval() # 切换到推理模式
-            
-            self.vit_transforms = transforms.Compose([
-                transforms.Resize((224, 224)),
-                transforms.ToTensor(),
-                transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
-            ])
-            self.log_info("✅ ViT 全局特征回归模型加载完毕。引擎就绪！", color="#3fb950")
-            
-        except Exception as e:
-            self.log_info(f"❌ 模型加载失败，请检查路径: {str(e)}", color="#f85149")
+            detector_path = get_latest_yolo_best()
+            if not detector_path.is_file():
+                raise FileNotFoundError(f"找不到 YOLO 检查点：{detector_path}")
+            self.vit_model = load_vit_checkpoint(VIT_DEMO_BEST_PTH, self.device)
+            self.yolo_model = load_yolo_checkpoint(detector_path)
+            self.vit_transforms = vit_transform()
+        except Exception as exc:
+            self.val_status.setText("不可评估 · 模型加载失败")
+            self.log_info(str(exc), color="#f85149")
+        else:
+            self.btn_detect.setEnabled(True)
+            self.log_info("YOLO 和 ViT 检查点已加载。")
 
     def init_ui(self):
         # ... (此处 UI 布局代码与上一版完全一致，为了节省篇幅略过冗余构建代码，直接看核心逻辑)
@@ -136,22 +110,22 @@ class BrakeShoeMonitor(QMainWindow):
         dash_frame = QFrame()
         dash_frame.setObjectName("panel")
         dash_layout = QVBoxLayout(dash_frame)
-        dash_title = QLabel("📊 闸瓦生命周期诊断")
+        dash_title = QLabel("📊 闸瓦评估")
         dash_title.setFont(QFont("Microsoft YaHei", 14, QFont.Bold))
         
         grid = QGridLayout()
-        self.val_thickness = QLabel("-- mm")
+        self.val_thickness = QLabel("--")
         self.val_thickness.setFont(QFont("Consolas", 24, QFont.Bold))
         self.val_status = QLabel("待机中")
         self.val_status.setFont(QFont("Microsoft YaHei", 16, QFont.Bold))
         self.val_action = QLabel("--")
         self.val_action.setFont(QFont("Microsoft YaHei", 14, QFont.Bold))
 
-        grid.addWidget(QLabel("预测绝对厚度:"), 0, 0)
+        grid.addWidget(QLabel("ViT 相对厚度输出（无量纲）"), 0, 0)
         grid.addWidget(self.val_thickness, 1, 0)
-        grid.addWidget(QLabel("系统健康诊断:"), 2, 0)
+        grid.addWidget(QLabel("评估状态"), 2, 0)
         grid.addWidget(self.val_status, 3, 0)
-        grid.addWidget(QLabel("AI 运维决策:"), 4, 0)
+        grid.addWidget(QLabel("厚度标定"), 4, 0)
         grid.addWidget(self.val_action, 5, 0)
 
         dash_layout.addWidget(dash_title)
@@ -173,16 +147,24 @@ class BrakeShoeMonitor(QMainWindow):
 
     def log_info(self, message, color="#00ff00"):
         timestamp = datetime.datetime.now().strftime("%H:%M:%S")
-        self.log_console.append(f'<span style="color: #8b949e;">[{timestamp}]</span> <span style="color: {color};">{message}</span>')
+        self.log_console.append(f'<span style="color: #8b949e;">[{timestamp}]</span> <span style="color: {color};">{escape(message)}</span>')
         self.log_console.moveCursor(QTextCursor.End)
         QApplication.processEvents()
 
     def load_image(self):
         fileName, _ = QFileDialog.getOpenFileName(self, "选择图像", "", "Images (*.png *.jpeg *.jpg)")
         if fileName:
-            self.current_image_path = fileName
+            frame = cv2.imread(fileName)
+            self.current_image_path = fileName if frame is not None else None
+            status = "待评估" if frame is not None else "不可评估 · 图像读取失败"
+            if frame is not None and not self.btn_detect.isEnabled():
+                status = "不可评估 · 模型加载失败"
+            self.update_dashboard(None, status)
+            if frame is None:
+                self.image_label.setText("图像读取失败")
+                return
             self.log_info(f"成功接入图像源: {os.path.basename(fileName)}")
-            self.show_image_on_label(cv2.imread(fileName))
+            self.show_image_on_label(frame)
             
     def show_image_on_label(self, cv_img):
         # 将 cv2 的 BGR 转为 RGB 显示
@@ -205,83 +187,36 @@ class BrakeShoeMonitor(QMainWindow):
         # 步骤 A: 读取原始图像
         cv_img = cv2.imread(self.current_image_path)
         if cv_img is None:
+            self.update_dashboard(None, "不可评估 · 图像读取失败")
             self.log_info("[ERROR] 图像读取失败！", color="#ff7b72")
             return
             
-        # 步骤 B: YOLOv8 预测与框选
-        self.log_info("[1/2] YOLOv8 空间位置解算中...")
-        results = self.yolo_model.predict(source=self.current_image_path, conf=0.15, verbose=False)
-        
-        # 在界面上显示 YOLO 画好框的图
-        plotted_img = results[0].plot()
-        self.show_image_on_label(plotted_img)
-        
-        brake_shoe_box = None
-        for box in results[0].boxes:
-            if int(box.cls[0]) == 0:  # 0 为闸瓦的类别 ID
-                brake_shoe_box = box.xyxy[0].cpu().numpy().astype(int)
-                break
-                
-        if brake_shoe_box is None:
-            self.log_info("[致命警告] YOLO 未能捕获闸瓦目标！", color="#f85149")
-            self.update_dashboard(0.0, failed=True)
+        try:
+            result = self.yolo_model.predict(source=cv_img, conf=0.15, verbose=False)[0]
+            geometry = analyze_detections(yolo_detections(result), (cv_img.shape[1], cv_img.shape[0]))
+            self.show_image_on_label(result.plot())
+            if geometry.roi is None:
+                self.update_dashboard(None, f"不可评估 · {geometry.reason}")
+                return
+            x1, y1, x2, y2 = geometry.roi
+            roi = cv_img[y1:y2, x1:x2]
+            image = Image.fromarray(cv2.cvtColor(roi, cv2.COLOR_BGR2RGB))
+            tensor = self.vit_transforms(image).unsqueeze(0).to(self.device)
+            with torch.inference_mode():
+                score = self.vit_model(tensor).item()
+            if not 0 <= score <= 1:
+                raise ValueError("模型输出超出有效区间 [0, 1]")
+        except (RuntimeError, ValueError) as exc:
+            self.update_dashboard(None, "不可评估 · 推理失败")
+            self.log_info(str(exc), color="#f85149")
             return
-            
-        # 步骤 C: ROI 裁剪并送入 ViT
-        self.log_info("🎯 成功捕获闸瓦目标，提取 ROI 区域...")
-        x1, y1, x2, y2 = brake_shoe_box
-        roi_img = cv_img[y1:y2, x1:x2]
-        
-        # 将 OpenCV BGR 转为 PIL RGB，用于 ViT 预处理
-        roi_pil = Image.fromarray(cv2.cvtColor(roi_img, cv2.COLOR_BGR2RGB))
-        
-        self.log_info("[2/2] ViT 全局特征提取与端到端寿命回归...", color="#d2a8ff")
-        input_tensor = self.vit_transforms(roi_pil).unsqueeze(0).to(self.device)
-        
-        with torch.no_grad():
-            pred_ratio = self.vit_model(input_tensor).item()
-            
-        # 限制范围在 0~1 之间，并计算物理绝对厚度
-        pred_ratio = max(0.0, min(1.0, pred_ratio))
-        real_thickness = round(pred_ratio * self.max_thickness, 2)
-        
-        self.log_info(f"✨ 测算完成！厚度比例: {pred_ratio:.4f}")
-        self.update_dashboard(real_thickness, failed=False)
+        status = "已计算" if geometry.score is not None else f"待复核 · {geometry.reason}"
+        self.update_dashboard(score, status)
 
-    def update_dashboard(self, thickness, failed):
-        if failed:
-            self.val_thickness.setText("-- mm")
-            self.val_status.setText("检测失败")
-            self.val_status.setStyleSheet("color: #f85149;")
-            self.val_action.setText("人工介入查验")
-            return
-            
-        self.val_thickness.setText(f"{thickness} mm")
-        
-        # 智能预警逻辑
-        if thickness > 25.0:
-            self.val_thickness.setStyleSheet("color: #3fb950;") 
-            self.val_status.setText("🟢 状态优良")
-            self.val_status.setStyleSheet("color: #3fb950;")
-            self.val_action.setText("准许放行 (状态修)")
-            self.val_action.setStyleSheet("color: #ffffff;")
-            self.log_info("[诊断] 闸瓦磨损在安全范围内，特征健康。")
-            
-        elif 15.0 <= thickness <= 25.0:
-            self.val_thickness.setStyleSheet("color: #d29922;") 
-            self.val_status.setText("🟡 中度磨损")
-            self.val_status.setStyleSheet("color: #d29922;")
-            self.val_action.setText("加强关注 (预防修)")
-            self.val_action.setStyleSheet("color: #d29922;")
-            self.log_info("[诊断] 闸瓦出现衰退特征，建议纳入预防修。", color="#d29922")
-            
-        else:
-            self.val_thickness.setStyleSheet("color: #f85149;") 
-            self.val_status.setText("🔴 危险报警")
-            self.val_status.setStyleSheet("color: #f85149;")
-            self.val_action.setText("立即扣车更换！")
-            self.val_action.setStyleSheet("background-color: #f85149; color: white; border-radius: 4px; padding: 2px;")
-            self.log_info("🚨 [极其危险] 闸瓦厚度击穿下限，已自动上报！", color="#f85149")
+    def update_dashboard(self, score, status):
+        self.val_thickness.setText(f"{score:.4f}" if score is not None else "--")
+        self.val_status.setText(status)
+        self.val_action.setText("需实测标定后换算")
 
 if __name__ == '__main__':
     app = QApplication(sys.argv)

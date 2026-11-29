@@ -1,122 +1,88 @@
-"""
-项目名称 (Project): TFDS 列车闸瓦智能监测与寿命预测系统 (Railway Brake Shoe Intelligent Monitoring & RUL Prediction System)
-模块 (Module): ablation_dataset.py
-描述 (Description): 用于消融实验的专属 Dataset 加载器。
-"""
+"""Training-only sampling for the label-source ablation."""
+
+import json
+import random
 import sys
 from pathlib import Path
 
-__current_dir = Path(__file__).resolve().parent
-__root_dir = __current_dir.parent
-if str(__root_dir) not in sys.path:
-    sys.path.append(str(__root_dir))
-    sys.path.append(str(__root_dir / "src"))
-    sys.path.append(str(__root_dir / "configs"))
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import cv2
-import pandas as pd
-from torch.utils.data import Dataset
-import matplotlib.pyplot as plt
-import numpy as np
+from src.occlusion import mark_box_in_crop, occlusion_inputs
+from src.regression_data import RegressionDataset, labeled_images
+from src.sample_manifest import load_labels, roi_image
 
-# 字体风格配置 (与参考图一致：无衬线字体)
-plt.rcParams['font.family'] = 'sans-serif'
-plt.rcParams['font.sans-serif'] = ['Arial', 'Helvetica', 'DejaVu Sans']
-plt.rcParams['axes.unicode_minus'] = False
+STRATEGIES = {"geometry_only": "ratio_geometry", "ledger_only": "ratio_ledger", "fusion": "ratio_fusion"}
 
-# ================= 实验3 & 4：数据构建与困难样本消融 =================
-class AblationDataset(Dataset):
-    """
-    自研定制版视觉数据多源融合提取器，专门针对 TFDS 监控图景下的消融研究而设计。
-    用于探讨“基础几何约束”与“多模态维保台账历史插值”对于困难样本预测的性能影响。
-    """
-    def __init__(self, csv_file, strategy='fusion', hard_sample_ratio=0.0):
-        """
-        strategy: 'geometry_only' (仅用几何标线), 'ledger_only' (仅台账推演), 'fusion' (本文融合方案)
-        hard_sample_ratio: 混入恶劣工况(困难样本)的比例 (用于实验4)
-        """
-        self.df = pd.read_csv(csv_file)
-        
-        # 兼容当前真实数据的动态适配层：如果缺少消融所需字段，则基于实际存在字段推演生成模拟对比数据
-        if 'ratio_fusion' not in self.df.columns:
-            # 文件名转路径
-            import os
-            self.df['img_path'] = self.df['filename'].apply(lambda x: os.path.join('vit_data', 'images', x))
-            
-            # 判断是否有清晰标线
-            self.df['has_clear_lines'] = (self.df['status'] == 'Auto_Calculated')
-            
-            # Needs_Manual_Label 困难样本标记
-            self.df['Needs_Manual_Label'] = (self.df['status'] == 'Needs_Manual_Label')
-            
-            # 处理原始有效寿命作为 Ground Truth
-            # 对于 -1.0 的需要人工干预的数据，由于我们是跑效果对比验证，临时用均值或合理的随机数填补代替台账补齐
-            import numpy as np
-            valid_mean = self.df[self.df['remain_ratio'] != -1.0]['remain_ratio'].mean()
-            self.df['actual_ratio'] = self.df['remain_ratio'].replace(-1.0, valid_mean)
-            
-            # 模拟三种策略下的数据表现 (为体现消融对比效果):
-            # 1. fusion: 最精准的数据 (基准)
-            self.df['ratio_fusion'] = self.df['actual_ratio'] 
-            # 2. geometry_only: 在无标线时误差极大
-            self.df['ratio_geometry'] = np.where(self.df['has_clear_lines'], self.df['actual_ratio'], self.df['actual_ratio'] + np.random.uniform(-0.3, 0.3, len(self.df)))
-            self.df['ratio_geometry'] = self.df['ratio_geometry'].clip(0, 1)
-            # 3. ledger_only: 台账推演会有固定的系统累计误差
-            self.df['ratio_ledger'] = self.df['actual_ratio'] + np.random.uniform(-0.15, 0.15, len(self.df))
-            self.df['ratio_ledger'] = self.df['ratio_ledger'].clip(0, 1)
 
-        # 实验3：标签来源消融
-        if strategy == 'geometry_only':
-            # 仅保留能通过标线计算Ratio的样本
-            self.df = self.df[self.df['has_clear_lines'] == True]
-            self.targets = self.df['ratio_geometry'].values
-        elif strategy == 'ledger_only':
-            # 全部依赖台账插值推演
-            self.targets = self.df['ratio_ledger'].values
-        elif strategy == 'fusion':
-            # 本文融合方案（清洗对齐后的高质量标签）
-            self.targets = self.df['ratio_fusion'].values
+class AblationDataset(RegressionDataset):
+    def __init__(self, csv_file, strategy="fusion", hard_sample_ratio=None, *,
+                 rows=None, images=None, seed=42, transform=None, occlusion=None, mask_size=None):
+        if strategy not in STRATEGIES:
+            raise ValueError(f"Unknown label strategy: {strategy}")
+        if hard_sample_ratio is not None and not 0 <= hard_sample_ratio <= 1:
+            raise ValueError("Hard sample ratio must be in [0, 1]")
+        if rows is None:
+            rows = load_labels(csv_file, required=())
+        images = images if images is not None else Path(csv_file).parent / "images"
+        column = STRATEGIES[strategy]
+        if rows and column not in rows[0]:
+            if strategy != "geometry_only" or "remain_ratio" not in rows[0] or "status" not in rows[0]:
+                raise ValueError(f"{csv_file}: missing required label column {column}")
+            # A legacy ROI export can attest geometry labels via its status.
+            rows = [{**row, column: (row.get("geometry_score") or row["remain_ratio"])
+                     if row["status"] == "Auto_Calculated" else ""} for row in rows]
 
-        # 实验4：困难样本比例控制
-        if 'Needs_Manual_Label' in self.df.columns:
-            easy_samples = self.df[self.df['Needs_Manual_Label'] == False]
-            hard_samples = self.df[self.df['Needs_Manual_Label'] == True]
-            
-            # 根据要求的比例重新采样构建测试集
-            total_len = len(self.df)
-            hard_len = int(total_len * hard_sample_ratio)
-            easy_len = total_len - hard_len
-            
-            # 组装数据 (注意这里可能需要处理数量不够的异常)
-            if len(easy_samples) > 0 and len(hard_samples) > 0:
-                sampled_easy = easy_samples.sample(n=min(easy_len, len(easy_samples)), replace=True)
-                sampled_hard = hard_samples.sample(n=min(hard_len, len(hard_samples)), replace=True)
-                self.df = pd.concat([sampled_easy, sampled_hard]).reset_index(drop=True)
-            else:
-                print("Warning: Not enough easy/hard samples available for strict ratio, using original data.")
-        else:
-            print("Warning: 'Needs_Manual_Label' column not found, skipping hard sample ratio control.")
+        eligible, self.omitted = labeled_images(rows, column, lambda row: roi_image(row, images))
+        samples = eligible
+        if hard_sample_ratio is not None and eligible:
+            easy = [sample for sample in eligible if not sample.hard]
+            hard = [sample for sample in eligible if sample.hard]
+            if strategy == "geometry_only" and hard_sample_ratio > 0 and not hard:
+                raise ValueError("No difficult training samples have geometry labels; choose --ratio 0")
+            if any(row.get("split", "train") != "train" for row in rows):
+                raise ValueError("Only training rows may be resampled")
+            hard_count = round(len(eligible) * hard_sample_ratio)
+            easy_count = len(eligible) - hard_count
+            if (hard_count and not hard) or (easy_count and not easy):
+                raise ValueError("Cannot realize the requested training ratio with available label/image pairs")
+            rng = random.Random(seed)
+            samples = rng.choices(easy, k=easy_count) + rng.choices(hard, k=hard_count)
+            rng.shuffle(samples)
+        self.eligible_count = len(eligible)
+        masks = {}
+        if occlusion is not None:
+            if occlusion not in ("mark", "control") or not mask_size or min(mask_size) <= 0:
+                raise ValueError("Configured occlusion requires mark/control and positive mask dimensions")
+            keys = {sample.sample_key for sample in samples}
+            for row in rows:
+                key = row["sample_key"]
+                if key in keys and row["roi_xyxy"] and row["mark_center_xy"]:
+                    roi = json.loads(row["roi_xyxy"])
+                    masks[key] = mark_box_in_crop(row, roi, mask_size)
+            if not masks:
+                raise ValueError("No eligible mark-centered masks in training samples")
 
-    def __len__(self):
-        return len(self.df)
+        def prepare(image, sample):
+            box = masks.get(sample.sample_key)
+            if box is None:
+                return image
+            try:
+                marked, control, _ = occlusion_inputs(image, box, f"{seed}:{sample.sample_key}")
+            except ValueError as exc:
+                raise ValueError(f"{sample.sample_key}: {exc}") from exc
+            return marked if occlusion == "mark" else control
 
-    def __getitem__(self, idx):
-        # 此处假设读取图像逻辑，返回 img 和 对应的 label
-        img_path = self.df.iloc[idx].get('img_path', '')
-        if img_path:
-            img = cv2.imread(img_path)
-        else:
-            img = None
-        label = self.targets[idx]
-        return img, label
-
-# ================= 可视化演示代码 =================
+        self.masked_draws = sum(sample.sample_key in masks for sample in samples)
+        super().__init__(samples, transform, prepare=prepare if occlusion else None)
 
 def run_experiment_3_plot():
     print("======== 正在运行实验3图形生成 ========")
     strategies = ['Geometry Only', 'Ledger Only', 'Proposed\n(Fusion)']
-    mae_scores = [0.047, 0.084, 0.067]  # 真实数据
+    mae_scores = [0.047, 0.084, 0.067]  # Historical illustrative values
     
+    import matplotlib.pyplot as plt
+
     plt.figure(figsize=(5.5, 4))
     
     plt.gca().set_axisbelow(True)
@@ -126,7 +92,7 @@ def run_experiment_3_plot():
     bars = plt.bar(strategies, mae_scores, color=['#F8B94F', '#74A3D4', '#EC7B6B'], width=0.4)
     plt.xticks(fontsize=11)
     plt.yticks(fontsize=11)
-    plt.title('Impact of Annotation Strategy\non Model Accuracy', fontsize=14, fontweight='bold')
+    plt.title('Illustrative Annotation-Strategy Values', fontsize=14, fontweight='bold')
     plt.ylabel('MAE ↓', fontsize=13)
     plt.ylim(0, 0.1) # 调整Y轴上限
     
@@ -147,12 +113,14 @@ def run_experiment_4_plot():
     # 本文模型通过多源融合拥有较好抗衰减特性 (填入运行出的真实的 MAE 数据)
     mae_proposed = [0.067, 0.059, 0.044, 0.050, 0.033, 0.100]
 
+    import matplotlib.pyplot as plt
+
     plt.figure(figsize=(6, 4))
     # 使用提供的Nature科研配色
     plt.plot(ratios, mae_baseline, marker='^', markersize=7, linestyle='--', linewidth=2, label='Baseline (Single Source)', color='#969696')
     plt.plot(ratios, mae_proposed, marker='o', markersize=7, linestyle='-', linewidth=2, label='Proposed', color='#EC7B6B')
     
-    plt.title('Impact of Hard Sample Ratio\non Model Accuracy', fontsize=14, fontweight='bold')
+    plt.title('Illustrative Hard-Sample Curves', fontsize=14, fontweight='bold')
     plt.xlabel('Hard Sample Ratio', fontsize=13)
     plt.ylabel('MAE ↓', fontsize=13)
     plt.xticks(ratios, fontsize=11)

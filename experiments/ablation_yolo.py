@@ -11,44 +11,38 @@ if str(__root_dir) not in sys.path:
     sys.path.append(str(__root_dir))
     sys.path.append(str(__root_dir / "src"))
     sys.path.append(str(__root_dir / "configs"))
-import cv2
-import torch
-from ultralytics import YOLO
 import matplotlib.pyplot as plt
-import numpy as np
+
+from src.tfds_detection import yolo_detections
+from src.wear_geometry import analyze_detections
+
 # 字体风格配置 (与参考图一致：无衬线字体，加粗标题)
 plt.rcParams['font.family'] = 'sans-serif'
 plt.rcParams['font.sans-serif'] = ['Arial', 'Helvetica', 'DejaVu Sans']
 plt.rcParams['axes.unicode_minus'] = False
 # ================= 实验1：有无YOLOv8前处理的对比 =================
 def get_vit_input_image(image_path, yolo_model=None, use_roi_crop=True):
-    """
-    根据实验配置获取送入ViT的图像
-    方案A (use_roi_crop=False): 全图直接送入ViT
-    方案B (use_roi_crop=True): YOLOv8裁剪后送入ViT (本文方案)
-    """
-    img = cv2.imread(image_path)
-    if not use_roi_crop or yolo_model is None:
-        # 【方案A】 不使用YOLO裁剪，直接返回原图（可能需要Resize）
-        return img
-    else:
-        # 【方案B】 使用YOLO进行推理并裁剪ROI
-        results = yolo_model(img, verbose=False)
-        if len(results[0].boxes) > 0:
-            # 假设取置信度最高的框作为闸瓦ROI
-            box = results[0].boxes[0].xyxy.squeeze().cpu().numpy().astype(int)
-            x1, y1, x2, y2 = box
-            roi_img = img[y1:y2, x1:x2]
-            return roi_img
-        else:
-            # 如果未检测到，退化为原图或返回特定标识
-            return img
+    """Return a full image or a validated brake shoe crop in BGR."""
+    import cv2
+
+    image = cv2.imread(str(image_path))
+    if image is None or not use_roi_crop:
+        return image
+    if yolo_model is None:
+        raise ValueError("A YOLO detector is required for ROI mode")
+    result = yolo_model(image, verbose=False)[0]
+    geometry = analyze_detections(yolo_detections(result), (image.shape[1], image.shape[0]))
+    if geometry.roi is None:
+        return None
+    x1, y1, x2, y2 = geometry.roi
+    return image[y1:y2, x1:x2]
+
+
 # ================= 实验2：数据增强策略的消融 =================
 def train_yolo_ablation(experiment_type='all'):
     """
     YOLOv8数据增强消融实验训练配置
     """
-    model = YOLO('yolov8n.pt')
     # 基础配置
     train_args = {
         'data': 'data.yaml',
@@ -65,8 +59,7 @@ def train_yolo_ablation(experiment_type='all'):
         # 本文方案：两者都有 (使用默认的增强参数或自定义的高参数)
         train_args.update({'mosaic': 1.0, 'mixup': 0.2, 'degrees': 10.0, 'translate': 0.1})
     # 测试演示用，注释掉实际训练代码以免直接执行耗费时间
-    # model.train(**train_args)
-    print(f"[*] 模拟启动了 YOLOv8 {experiment_type} 策略的增强训练...")
+    print(f"YOLOv8 {experiment_type} 示例训练配置: {train_args}")
 # ================= 可视化演示代码 =================
 def run_experiment_1_plot():
     print("======== 正在运行实验1图形生成 ========")
