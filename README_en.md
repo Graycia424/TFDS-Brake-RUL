@@ -13,7 +13,7 @@
 ## Key Algorithmic Contributions
 
 1. **Two-stage vision pipeline for small targets.** The detector locates brake shoes and wear marks in the original trackside image. Cropping a region of interest (ROI) lets the thickness model focus on the brake shoe's texture and edges. Detector training uses rotation, translation, brightness perturbation, Mosaic, and MixUp to account for varied viewpoints and imaging conditions.
-2. **Geometry-based semi-automatic labeling.** When wear marks are detected, the pixel distance from the center of the mark to the brake shoe edge is normalized by the width of the detected brake shoe box to produce a unitless geometric pseudo-label in `[0, 0.5]`. When marks are missing, the detected brake shoe crop is retained and flagged for review. The project's offline data preparation uses installation and maintenance records to support review and annotation. The public script exposes the review status and CSV label interface.
+2. **Semi-automatic labeling with wear marks and maintenance records.** For a clear wear mark, we divide the pixel distance from its center to the nearer vertical edge of the brake shoe box by the box width. This gives a unitless geometric pseudo-label in `[0, 0.5]`. When the mark is obscured, the brake shoe crop is kept for offline review alongside installation and maintenance records. Once labeled, these crops can be used to train the ViT alongside clear-mark examples. The public script exposes the review status and CSV label interface.
 3. **Bounded thickness regression with staged fine-tuning.** A single-output regression head with a sigmoid replaces the pretrained ViT classification head and bounds the relative-thickness prediction. Training uses Smooth L1 for regression. It starts with a frozen backbone and then fine-tunes the backbone at a lower learning rate.
 
 ## Training and Inference
@@ -39,9 +39,11 @@ After installing the dependencies, run `python -m unittest discover -s tests -v`
 | Task | Metric | Historical result |
 | --- | --- | --- |
 | YOLOv8n brake shoe and wear-mark detection | mAP@50 | ≥ 99.0% |
-| Relative thickness regression | MAE (unitless) | Full image 0.043060, brake shoe ROI 0.033234, approximately 22.8% lower MAE |
+| Relative thickness regression with full-image and brake shoe ROI inputs | MAE (unitless) | Full image 0.043060, brake shoe ROI 0.033234, approximately 22.8% lower MAE |
 
 The detection metric is reported in the [earlier project README](https://github.com/Graycia424/TFDS-Brake-RUL/blob/b2ea1f71be9072b5c5a84c0e7db06243e5238d55/README.md#L34-L40). The regression figures come from the [original comparison script's run notes](https://github.com/Graycia424/TFDS-Brake-RUL/blob/b2ea1f71be9072b5c5a84c0e7db06243e5238d55/experiments/ablation_yolo.py#L71-L76). MAE is computed on the normalized `remain_ratio` target. The public historical records do not specify evaluation sample counts or split details.
+
+In the project designer’s experience, supplementing geometric labels with maintenance records can improve relative thickness estimates over training with geometric labels alone. Quantifying that gain requires evaluating both labeling strategies against independent thickness measurements from the same brake shoes.
 
 Original TFDS images and annotations, vehicle maintenance records, and operational model weights are kept internal to the project. The online demo and interface screenshot use synthetic examples.
 
