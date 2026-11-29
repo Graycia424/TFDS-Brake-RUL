@@ -22,9 +22,14 @@ This undergraduate innovation project studies brake shoe detection and wear esti
 - **Inference** · New image → detect and crop the brake shoe → predict relative thickness. The web prototype converts the prediction into estimated thickness, remaining distance, and remaining time using configured nominal thickness, maintenance threshold, wear rate, and daily mileage.
 - **Comparisons** · The [experiment scripts](experiments/) cover full-image versus ROI inputs, label sources, and regression training strategies.
 
-## Data and Results
+## Experimental Results
 
-The public repository provides the shareable algorithm implementation, training and comparison scripts, prototype interfaces, and a synthetic illustration of the workflow. Original TFDS images and annotations, vehicle maintenance records, operational model weights, and specific experimental metrics are kept internal to the project.
+| Task | Metric | Project result |
+| --- | --- | --- |
+| YOLOv8n brake shoe and wear-mark detection | mAP@50 | ≥ 99.0% |
+| Relative thickness regression | MAE (unitless) | Full image 0.043060, brake shoe ROI 0.033234, approximately 22.8% lower MAE |
+
+Original TFDS images and annotations, vehicle maintenance records, and operational model weights are kept internal to the project. The online demo and interface screenshot use synthetic examples.
 
 ## Repository Guide
 
